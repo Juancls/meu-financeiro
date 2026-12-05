@@ -1,20 +1,22 @@
 import { useState, useEffect } from 'react';
 import {
-  TrendingUp,
-  TrendingDown,
-  PiggyBank,
-  ArrowDownLeft,
-  ArrowLeftRight,
-  MapPin,
-  Calendar,
   CreditCard,
-  Tag,
+  Landmark,
+  Banknote,
   Trash2,
   Pencil,
   CheckSquare,
   Square,
+  Tag,
 } from 'lucide-react';
-import { type Transaction, formatarMoeda, formatarDataBR } from '../types';
+import {
+  type Transaction,
+  formatarMoeda,
+  formatarDataCurta,
+  extrairCartaoDaTransacao,
+  obterTagsVisiveis,
+} from '../types';
+import { CategoryIcon, Pill } from './ui/Primitives';
 
 interface CardTransacaoProps {
   transacao: Transaction;
@@ -48,12 +50,21 @@ export function CardTransacao({
   const isResgate = transacao.tipo === 'resgate_poupanca';
   const isTransferencia = transacao.tipo === 'transferencia_interna';
 
-  const corBadgePessoa =
-    transacao.responsavel === pessoa1
-      ? 'bg-indigo-500/20 text-indigo-300 border-indigo-500/30'
-      : transacao.responsavel === 'Casal'
-      ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
-      : 'bg-pink-500/20 text-pink-300 border-pink-500/30';
+  const cartaoNome = extrairCartaoDaTransacao(transacao.tags);
+  const tagsVisiveis = obterTagsVisiveis(transacao.tags);
+  const ehPessoa1 = transacao.responsavel === pessoa1;
+
+  const valorColorClass = isReceita
+    ? 'text-positive'
+    : isPoupanca
+    ? 'text-sky-accent'
+    : isResgate
+    ? 'text-amber-accent'
+    : isTransferencia
+    ? 'text-muted'
+    : 'text-ink';
+
+  const valorPrefix = isTransferencia ? '⇄ ' : isReceita || isPoupanca ? '+ ' : '− ';
 
   return (
     <div
@@ -62,17 +73,17 @@ export function CardTransacao({
           onAlternarSelecao(transacao.id);
         }
       }}
-      className={`border rounded-xl p-3.5 md:p-4 flex items-center justify-between gap-3 transition ${
-        modoSelecao ? 'cursor-pointer' : ''
+      className={`bg-card border rounded-[18px] p-3.5 flex items-center justify-between gap-3 transition ${
+        modoSelecao ? 'cursor-pointer pressable' : ''
       } ${
         selecionado
-          ? 'bg-emerald-950/25 border-emerald-500/60'
+          ? 'border-strong ring-2 ring-[var(--ink)]/20'
           : isTransferencia
-          ? 'bg-zinc-900/40 border-zinc-800/60 opacity-85'
-          : 'bg-zinc-900/70 border-zinc-800/80 hover:border-zinc-700/80'
+          ? 'border-subtle opacity-75'
+          : 'border-subtle hover:border-strong'
       }`}
     >
-      <div className="flex items-start gap-3 min-w-0">
+      <div className="flex items-center gap-3 min-w-0 flex-1">
         {modoSelecao && (
           <button
             type="button"
@@ -80,83 +91,58 @@ export function CardTransacao({
               e.stopPropagation();
               onAlternarSelecao?.(transacao.id);
             }}
-            className="mt-2 shrink-0 text-emerald-400 cursor-pointer"
+            className="shrink-0 text-ink cursor-pointer"
           >
-            {selecionado ? <CheckSquare size={18} /> : <Square size={18} className="text-zinc-500" />}
+            {selecionado ? <CheckSquare size={18} /> : <Square size={18} className="text-faint" />}
           </button>
         )}
 
         <div
-          className={`p-2.5 rounded-xl mt-0.5 shrink-0 ${
+          className={`w-10 h-10 rounded-[12px] shrink-0 flex items-center justify-center ${
             isReceita
-              ? 'bg-emerald-500/15 text-emerald-400'
+              ? 'bg-positive-soft'
               : isPoupanca
-              ? 'bg-sky-500/15 text-sky-400'
+              ? 'bg-sky-soft'
               : isResgate
-              ? 'bg-amber-500/15 text-amber-400'
+              ? 'bg-amber-soft'
               : isTransferencia
-              ? 'bg-zinc-800 text-zinc-300'
-              : 'bg-rose-500/15 text-rose-400'
+              ? 'bg-surface text-muted'
+              : 'bg-surface text-ink'
           }`}
         >
-          {isReceita ? (
-            <TrendingUp size={18} />
-          ) : isPoupanca ? (
-            <PiggyBank size={18} />
-          ) : isResgate ? (
-            <ArrowDownLeft size={18} />
-          ) : isTransferencia ? (
-            <ArrowLeftRight size={18} />
-          ) : (
-            <TrendingDown size={18} />
-          )}
+          <CategoryIcon categoria={transacao.categoria} size={18} />
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5 flex-wrap">
-            <p className="font-semibold text-sm md:text-base text-zinc-100 truncate">
+            <p className="font-semibold text-[13.5px] text-ink truncate max-w-full">
               {transacao.local}
             </p>
+            {transacao.parcelaInfo && <Pill tone="neutral">{transacao.parcelaInfo}</Pill>}
+            {isTransferencia && <Pill tone="neutral">Neutro</Pill>}
+            {isResgate && <Pill tone="amber">Resgate</Pill>}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-muted mt-0.5">
+            <span>{transacao.categoria}</span>
+            <span className="text-faint">·</span>
+            <span>{formatarDataCurta(transacao.data)}</span>
+            <span className="text-faint">·</span>
             <span
-              className={`text-[10px] px-1.5 py-0.5 rounded-md font-semibold border ${corBadgePessoa}`}
+              className={`font-semibold ${
+                ehPessoa1 ? 'text-sky-accent' : 'text-accent'
+              }`}
             >
               {transacao.responsavel}
             </span>
-            {isResgate && (
-              <span className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30 px-1.5 py-0.5 rounded font-semibold">
-                Retirada Poupança
-              </span>
-            )}
-            {isTransferencia && (
-              <span className="text-[10px] bg-zinc-800 text-zinc-300 border border-zinc-700 px-1.5 py-0.5 rounded font-semibold">
-                Movimentação (Neutro)
-              </span>
-            )}
-            {transacao.parcelaInfo && (
-              <span className="text-[10px] bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded font-semibold">
-                {transacao.parcelaInfo}
-              </span>
-            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mt-1">
-            <span className="flex items-center gap-1">
-              <MapPin size={12} /> {transacao.categoria}
-            </span>
-            <span className="flex items-center gap-1">
-              <Calendar size={12} /> {formatarDataBR(transacao.data)}
-            </span>
-            <span className="flex items-center gap-1">
-              <CreditCard size={12} /> {transacao.metodoPagamento}
-            </span>
-          </div>
-
-          {transacao.tags.length > 0 && (
-            <div className="flex flex-wrap gap-1 mt-2">
-              {transacao.tags.map((tag, i) => (
+          {tagsVisiveis.length > 0 && (
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {tagsVisiveis.slice(0, 3).map((tag, i) => (
                 <span
                   key={i}
-                  className="text-[10px] bg-zinc-800 text-zinc-300 px-1.5 py-0.5 rounded-md flex items-center gap-0.5"
+                  className="text-[10px] bg-surface text-muted px-1.5 py-0.5 rounded-md inline-flex items-center gap-0.5"
                 >
                   <Tag size={9} /> {tag}
                 </span>
@@ -166,52 +152,65 @@ export function CardTransacao({
         </div>
       </div>
 
-      <div className="flex flex-col items-end shrink-0" onClick={(e) => e.stopPropagation()}>
-        <span
-          className={`font-bold text-sm md:text-base ${
-            isReceita
-              ? 'text-emerald-400'
-              : isPoupanca
-              ? 'text-sky-400'
-              : isResgate
-              ? 'text-amber-400'
-              : isTransferencia
-              ? 'text-zinc-300'
-              : 'text-rose-400'
-          }`}
-        >
-          {isTransferencia ? '⇄ ' : isReceita || isPoupanca ? '+ ' : '- '}
+      <div
+        className="flex flex-col items-end shrink-0 gap-1"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <span className={`font-bold text-[13.5px] tabular-nums ${valorColorClass}`}>
+          {valorPrefix}
           {formatarMoeda(transacao.valor)}
         </span>
 
-        {!modoSelecao && (
-          <div className="flex items-center gap-1 mt-1">
-            <button
-              onClick={() => onEditar(transacao)}
-              className="text-zinc-500 hover:text-emerald-400 p-1.5 transition rounded-lg hover:bg-zinc-800/60 cursor-pointer"
-              title="Editar lançamento"
-            >
-              <Pencil size={14} />
-            </button>
-            {confirmandoExclusao ? (
-              <button
-                onClick={() => onExcluir(transacao.id)}
-                className="text-[10px] font-bold bg-rose-500 text-white px-2 py-1 rounded-lg hover:bg-rose-400 transition cursor-pointer"
-                title="Confirmar exclusão"
-              >
-                Apagar?
-              </button>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[10.5px] text-faint inline-flex items-center gap-1">
+            {transacao.metodoPagamento === 'Cartão de Crédito' ? (
+              <CreditCard size={10} />
+            ) : transacao.metodoPagamento === 'Dinheiro' ? (
+              <Banknote size={10} />
             ) : (
-              <button
-                onClick={() => setConfirmandoExclusao(true)}
-                className="text-zinc-500 hover:text-rose-400 p-1.5 transition rounded-lg hover:bg-zinc-800/60 cursor-pointer"
-                title="Excluir lançamento"
-              >
-                <Trash2 size={15} />
-              </button>
+              <Landmark size={10} />
             )}
-          </div>
-        )}
+            <span className="truncate max-w-[90px]">
+              {cartaoNome ||
+                (transacao.metodoPagamento === 'Cartão de Crédito'
+                  ? 'Cartão'
+                  : transacao.metodoPagamento === 'Pix/Débito'
+                  ? 'Conta'
+                  : 'Dinheiro')}
+            </span>
+          </span>
+
+          {!modoSelecao && (
+            <div className="flex items-center gap-0.5 ml-1">
+              <button
+                type="button"
+                onClick={() => onEditar(transacao)}
+                className="text-faint hover:text-ink p-1 rounded-lg hover:bg-surface transition cursor-pointer"
+                title="Editar"
+              >
+                <Pencil size={13} />
+              </button>
+              {confirmandoExclusao ? (
+                <button
+                  type="button"
+                  onClick={() => onExcluir(transacao.id)}
+                  className="text-[10px] font-bold bg-accent-soft px-2 py-0.5 rounded-lg cursor-pointer"
+                >
+                  Apagar?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmandoExclusao(true)}
+                  className="text-faint hover:text-accent p-1 rounded-lg hover:bg-surface transition cursor-pointer"
+                  title="Excluir"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

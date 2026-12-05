@@ -1,64 +1,205 @@
 @import "tailwindcss";
 
 /* ============================================================================
-   TEMA CLARO (ADAPTATIVO POR NAVEGADOR / USUÁRIO)
+   DESIGN SYSTEM — "O PAINEL SERENO" (Dark & Light com CSS Variables)
+   Inspirado no controlador-de-gastos: superfícies limpas, tipografia firme,
+   números tabulares e paleta semântica disciplinada.
    ============================================================================ */
+
+:root {
+  color-scheme: dark;
+  --bg: #0e0e10;
+  --card: #18181b;
+  --surface: #1f1f23;
+  --surface-hover: #27272c;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --ink: #f4f4f5;
+  --on-ink: #0b0b0c;
+  --muted: #9a9aa2;
+  --faint: #63636c;
+  --track: #27272d;
+
+  --accent: #ff5a1f;
+  --accent-bg: rgba(255, 90, 31, 0.14);
+  --positive: #22c55e;
+  --positive-bg: rgba(34, 197, 94, 0.14);
+  --sky: #38bdf8;
+  --sky-bg: rgba(56, 189, 248, 0.14);
+  --amber: #f59e0b;
+  --amber-bg: rgba(245, 158, 11, 0.14);
+
+  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.24);
+  --shadow-nav: 0 10px 30px rgba(0, 0, 0, 0.45);
+  --shadow-fab: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+
 html.tema-claro {
   color-scheme: light;
+  --bg: #f4f4f5;
+  --card: #ffffff;
+  --surface: #f4f4f5;
+  --surface-hover: #eaeaece0;
+  --border: rgba(11, 11, 12, 0.07);
+  --border-strong: rgba(11, 11, 12, 0.14);
+  --ink: #0b0b0c;
+  --on-ink: #ffffff;
+  --muted: #71717a;
+  --faint: #a1a1aa;
+  --track: #eaeaec;
 
-  /* Inversão inteligente da escala Zinc para superfícies claras */
-  --color-zinc-950: #f1f5f9;
-  --color-zinc-900: #ffffff;
-  --color-zinc-800: #e2e8f0;
-  --color-zinc-700: #cbd5e1;
-  --color-zinc-600: #94a3b8;
-  --color-zinc-500: #64748b;
-  --color-zinc-400: #475569;
-  --color-zinc-300: #334155;
-  --color-zinc-200: #1e293b;
-  --color-zinc-100: #0f172a;
+  --accent: #ff4d0d;
+  --accent-bg: #ffeee6;
+  --positive: #16a34a;
+  --positive-bg: #e7f6ec;
+  --sky: #0284c7;
+  --sky-bg: #e0f2fe;
+  --amber: #d97706;
+  --amber-bg: #fff4e0;
 
-  /* Ajuste de contraste de cores de destaque para leitura perfeita no fundo claro */
-  --color-emerald-950: #d1fae5;
-  --color-emerald-900: #6ee7b7;
-  --color-emerald-400: #059669;
-  --color-emerald-300: #047857;
-
-  --color-sky-950: #e0f2fe;
-  --color-sky-900: #7dd3fc;
-  --color-sky-400: #0284c7;
-  --color-sky-300: #0369a1;
-
-  --color-amber-400: #d97706;
-  --color-amber-300: #b45309;
-  --color-amber-200: #92400e;
-
-  --color-rose-950: #ffe4e6;
-  --color-rose-800: #fda4af;
-  --color-rose-400: #e11d48;
-  --color-rose-300: #be123c;
-
-  --color-indigo-950: #e0e7ff;
-  --color-indigo-400: #4f46e5;
-  --color-indigo-300: #4338ca;
-
-  --color-pink-400: #db2777;
-  --color-pink-300: #be185d;
+  --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.05);
+  --shadow-nav: 0 8px 24px rgba(0, 0, 0, 0.10);
+  --shadow-fab: 0 6px 18px rgba(0, 0, 0, 0.22);
 }
 
-/* Textos brancos passam a ser escuros no tema claro, exceto em botões vermelhos sólidos */
-html.tema-claro .text-white:not(.bg-rose-500) {
-  color: #0f172a !important;
+* {
+  box-sizing: border-box;
 }
 
-html.tema-claro .hover\:text-white:hover {
-  color: #0f172a !important;
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Inter, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Sombra suave nos cards brancos no tema claro */
-html.tema-claro .bg-zinc-900,
-html.tema-claro .bg-zinc-900\/60,
-html.tema-claro .bg-zinc-900\/70,
-html.tema-claro .bg-zinc-900\/80 {
-  box-shadow: 0 1px 3px 0 rgba(15, 23, 42, 0.06);
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom scrollbar discreta */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--track);
+  border-radius: 999px;
+}
+
+/* Classes utilitárias do tema sereno */
+.bg-app {
+  background-color: var(--bg);
+}
+
+.bg-card {
+  background-color: var(--card);
+  box-shadow: var(--shadow-card);
+}
+
+.bg-surface {
+  background-color: var(--surface);
+}
+
+.bg-track {
+  background-color: var(--track);
+}
+
+.bg-ink {
+  background-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.text-ink {
+  color: var(--ink);
+}
+
+.text-on-ink {
+  color: var(--on-ink);
+}
+
+.text-muted {
+  color: var(--muted);
+}
+
+.text-faint {
+  color: var(--faint);
+}
+
+.border-subtle {
+  border-color: var(--border);
+}
+
+.border-strong {
+  border-color: var(--border-strong);
+}
+
+.text-accent {
+  color: var(--accent);
+}
+
+.bg-accent-soft {
+  background-color: var(--accent-bg);
+  color: var(--accent);
+}
+
+.text-positive {
+  color: var(--positive);
+}
+
+.bg-positive-soft {
+  background-color: var(--positive-bg);
+  color: var(--positive);
+}
+
+.text-sky-accent {
+  color: var(--sky);
+}
+
+.bg-sky-soft {
+  background-color: var(--sky-bg);
+  color: var(--sky);
+}
+
+.text-amber-accent {
+  color: var(--amber);
+}
+
+.bg-amber-soft {
+  background-color: var(--amber-bg);
+  color: var(--amber);
+}
+
+/* Inputs limpos */
+.field-input {
+  background-color: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.field-input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
+.field-input::placeholder {
+  color: var(--faint);
+}
+
+/* Botões com toque suave */
+.pressable {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease, background-color 160ms ease;
+}
+
+.pressable:active {
+  transform: scale(0.97);
 }

@@ -1,41 +1,45 @@
 import React, { useState, useEffect } from 'react';
-import { X, Users, User, Sparkles } from 'lucide-react';
+import {
+  X,
+  User,
+  Sparkles,
+  CreditCard as CreditCardIcon,
+  Landmark,
+  Banknote,
+  Minus,
+  Plus,
+  Tag,
+  Check,
+} from 'lucide-react';
 import {
   type Transaction,
   type TransactionType,
   type PaymentMethod,
-  CATEGORIAS_DESPESA,
-  CATEGORIAS_RECEITA,
-  CATEGORIAS_POUPANCA,
-  CATEGORIAS_RESGATE,
-  CATEGORIAS_TRANSFERENCIA,
+  type CreditCard,
+  obterCategoriasPorTipo,
   obterDataHojeLocal,
   obterMesAtualLocal,
   sugerirCategoriaPorDescricao,
+  extrairCartaoDaTransacao,
+  obterTagsVisiveis,
+  formatarMoeda,
 } from '../types';
+import type { SalvarTransacaoInput } from '../hooks/useFinanceStore';
+import { CategoryIcon, SegmentedPill } from './ui/Primitives';
 
 interface ModalTransacaoProps {
   aberto: boolean;
   onFechar: () => void;
   pessoa1: string;
   pessoa2: string;
+  cartoes: CreditCard[];
   salvando: boolean;
   transacaoEditando: Transaction | null;
   tipoInicial?: TransactionType;
   mesSelecionado?: string;
   responsavelPadrao?: string;
-  onSalvar: (dados: {
-    id?: string;
-    tipo: TransactionType;
-    responsavel: string;
-    valor: number;
-    data: string;
-    local: string;
-    categoria: string;
-    tags: string[];
-    metodoPagamento: PaymentMethod;
-    parcelas: number;
-  }) => Promise<void>;
+  onAbrirCartoes?: () => void;
+  onSalvar: (dados: SalvarTransacaoInput) => Promise<void>;
 }
 
 export function ModalTransacao({
@@ -43,11 +47,13 @@ export function ModalTransacao({
   onFechar,
   pessoa1,
   pessoa2,
+  cartoes,
   salvando,
   transacaoEditando,
   tipoInicial = 'despesa',
   mesSelecionado,
   responsavelPadrao,
+  onAbrirCartoes,
   onSalvar,
 }: ModalTransacaoProps) {
   const [tipo, setTipo] = useState<TransactionType>('despesa');
@@ -55,35 +61,45 @@ export function ModalTransacao({
   const [valor, setValor] = useState('');
   const [local, setLocal] = useState('');
   const [data, setData] = useState(() => obterDataHojeLocal());
-  const [categoria, setCategoria] = useState(CATEGORIAS_DESPESA[0]);
-  const [categoriaAlteradaManual, setCategoriaAlteradaManual] = useState(false);
-  const [tags, setTags] = useState('');
+  const [categoria, setCategoria] = useState('Comida');
+  const [categoriaManual, setCategoriaManual] = useState(false);
   const [metodoPagamento, setMetodoPagamento] = useState<PaymentMethod>('Pix/Débito');
-  const [parcelas, setParcelas] = useState(1);
+  const [cartaoNome, setCartaoNome] = useState<string>('');
+  const [modoParcela, setModoParcela] = useState<'avista' | 'parcelado' | 'recorrente'>('avista');
+  const [parcelas, setParcelas] = useState(2);
+  const [valorEhTotal, setValorEhTotal] = useState(true);
+  const [mostrarTags, setMostrarTags] = useState(false);
+  const [tags, setTags] = useState('');
+  const [salvoOk, setSalvoOk] = useState(false);
 
-  const obterCategoriaPadrao = (t: TransactionType) => {
-    if (t === 'despesa') return CATEGORIAS_DESPESA[0];
-    if (t === 'receita') return CATEGORIAS_RECEITA[0];
-    if (t === 'poupanca') return CATEGORIAS_POUPANCA[0];
-    if (t === 'transferencia_interna') return CATEGORIAS_TRANSFERENCIA[0];
-    return CATEGORIAS_RESGATE[0];
-  };
+  const cartaoFavoritoNome =
+    cartoes.find((c) => c.favorito)?.nome || cartoes[0]?.nome || '';
 
   useEffect(() => {
-    if (aberto && transacaoEditando) {
+    if (!aberto) return;
+    setSalvoOk(false);
+
+    if (transacaoEditando) {
       setTipo(transacaoEditando.tipo);
-      setResponsavel(transacaoEditando.responsavel);
-      setValor(transacaoEditando.valor.toString().replace('.', ','));
+      setResponsavel(
+        transacaoEditando.responsavel === pessoa2 ? pessoa2 : pessoa1
+      );
+      setValor(transacaoEditando.valor.toFixed(2).replace('.', ','));
       setLocal(transacaoEditando.local);
       setData(transacaoEditando.data);
       setCategoria(transacaoEditando.categoria);
-      setCategoriaAlteradaManual(true);
-      setTags(transacaoEditando.tags.map((t) => t.replace(/^#/, '')).join(', '));
+      setCategoriaManual(true);
       setMetodoPagamento(transacaoEditando.metodoPagamento);
-      setParcelas(1);
-    } else if (aberto && !transacaoEditando) {
+      setCartaoNome(extrairCartaoDaTransacao(transacaoEditando.tags) || cartaoFavoritoNome);
+      setModoParcela('avista');
+      setParcelas(2);
+      setValorEhTotal(true);
+      const visiveis = obterTagsVisiveis(transacaoEditando.tags);
+      setTags(visiveis.map((t) => t.replace(/^#/, '')).join(', '));
+      setMostrarTags(visiveis.length > 0);
+    } else {
       const respInicial =
-        responsavelPadrao && responsavelPadrao !== 'Todos' ? responsavelPadrao : pessoa1;
+        responsavelPadrao === pessoa2 ? pessoa2 : pessoa1;
       const mesAtual = obterMesAtualLocal();
       const dataInicial =
         mesSelecionado && mesSelecionado !== mesAtual
@@ -95,52 +111,76 @@ export function ModalTransacao({
       setValor('');
       setLocal('');
       setData(dataInicial);
-      setCategoria(obterCategoriaPadrao(tipoInicial));
-      setCategoriaAlteradaManual(false);
-      setTags('');
+      setCategoria(obterCategoriasPorTipo(tipoInicial)[0]);
+      setCategoriaManual(false);
       setMetodoPagamento('Pix/Débito');
-      setParcelas(1);
+      setCartaoNome(cartaoFavoritoNome);
+      setModoParcela('avista');
+      setParcelas(2);
+      setValorEhTotal(true);
+      setTags('');
+      setMostrarTags(false);
     }
-  }, [aberto, transacaoEditando, tipoInicial, pessoa1, mesSelecionado, responsavelPadrao]);
+  }, [
+    aberto,
+    transacaoEditando,
+    tipoInicial,
+    pessoa1,
+    pessoa2,
+    mesSelecionado,
+    responsavelPadrao,
+    cartaoFavoritoNome,
+  ]);
+
+  if (!aberto) return null;
+
+  const valorNumerico = (() => {
+    const limpo = valor.includes(',')
+      ? valor.replace(/\./g, '').replace(',', '.')
+      : valor;
+    const n = parseFloat(limpo);
+    return Number.isNaN(n) ? 0 : n;
+  })();
 
   const handleTrocarTipo = (novoTipo: TransactionType) => {
     setTipo(novoTipo);
-    setCategoriaAlteradaManual(false);
-    const sugerida = sugerirCategoriaPorDescricao(local, novoTipo);
-    setCategoria(sugerida || obterCategoriaPadrao(novoTipo));
+    setCategoriaManual(false);
+    const sug = sugerirCategoriaPorDescricao(local, novoTipo);
+    setCategoria(sug || obterCategoriasPorTipo(novoTipo)[0]);
+    if (novoTipo !== 'despesa') {
+      if (metodoPagamento === 'Cartão de Crédito') setMetodoPagamento('Pix/Débito');
+      if (modoParcela === 'parcelado') setModoParcela('avista');
+    }
   };
 
   const handleChangeLocal = (novoLocal: string) => {
     setLocal(novoLocal);
-    if (!categoriaAlteradaManual && !transacaoEditando) {
-      const sugerida = sugerirCategoriaPorDescricao(novoLocal, tipo);
-      if (sugerida) {
-        setCategoria(sugerida);
-      }
+    if (!categoriaManual && !transacaoEditando) {
+      const sug = sugerirCategoriaPorDescricao(novoLocal, tipo);
+      if (sug) setCategoria(sug);
     }
   };
 
-  if (!aberto) return null;
+  const handleTrocarMetodo = (novoMetodo: PaymentMethod) => {
+    setMetodoPagamento(novoMetodo);
+    if (novoMetodo !== 'Cartão de Crédito' && modoParcela === 'parcelado') {
+      setModoParcela('avista');
+    }
+    if (novoMetodo === 'Cartão de Crédito' && !cartaoNome && cartaoFavoritoNome) {
+      setCartaoNome(cartaoFavoritoNome);
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (salvando) return;
+    if (salvando || valorNumerico <= 0) return;
 
-    const valorLimpo = valor.includes(',')
-      ? valor.replace(/\./g, '').replace(',', '.')
-      : valor;
-    const valorNumerico = parseFloat(valorLimpo);
-
-    if (isNaN(valorNumerico) || valorNumerico <= 0 || !local.trim()) {
-      alert('Preencha um valor válido e a descrição do lançamento.');
-      return;
-    }
-
+    const descricaoFinal = local.trim() || categoria;
     const listaTags = tags
       .split(',')
-      .map((tag) => tag.trim())
+      .map((t) => t.trim())
       .filter(Boolean)
-      .map((tag) => (tag.startsWith('#') ? tag : `#${tag}`));
+      .map((t) => (t.startsWith('#') ? t : `#${t}`));
 
     await onSalvar({
       id: transacaoEditando?.id,
@@ -148,244 +188,426 @@ export function ModalTransacao({
       responsavel,
       valor: valorNumerico,
       data,
-      local: local.trim(),
+      local: descricaoFinal,
       categoria,
       tags: listaTags,
       metodoPagamento,
+      cartaoNome: metodoPagamento === 'Cartão de Crédito' ? cartaoNome || null : null,
+      modoParcela: transacaoEditando ? 'avista' : modoParcela,
       parcelas,
+      valorEhTotal,
     });
+
+    setSalvoOk(true);
+    setTimeout(() => {
+      setSalvoOk(false);
+      onFechar();
+    }, 350);
   };
 
-  const listaCategoriasAtuais =
-    tipo === 'despesa'
-      ? CATEGORIAS_DESPESA
-      : tipo === 'receita'
-      ? CATEGORIAS_RECEITA
-      : tipo === 'poupanca'
-      ? CATEGORIAS_POUPANCA
-      : tipo === 'transferencia_interna'
-      ? CATEGORIAS_TRANSFERENCIA
-      : CATEGORIAS_RESGATE;
+  const categorias = obterCategoriasPorTipo(tipo);
+  const autoSugerida = !categoriaManual && Boolean(sugerirCategoriaPorDescricao(local, tipo));
+
+  const valorParcelaPreview =
+    modoParcela === 'parcelado' && valorEhTotal ? valorNumerico / parcelas : valorNumerico;
+  const valorTotalPreview =
+    modoParcela === 'parcelado' && valorEhTotal ? valorNumerico : valorNumerico * parcelas;
+
+  const modosDisponiveis =
+    tipo === 'despesa' && metodoPagamento === 'Cartão de Crédito'
+      ? ([
+          { value: 'avista', label: 'À vista' },
+          { value: 'parcelado', label: 'Parcelado' },
+          { value: 'recorrente', label: 'Recorrente' },
+        ] as const)
+      : ([
+          { value: 'avista', label: 'À vista' },
+          { value: 'recorrente', label: 'Recorrente' },
+        ] as const);
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-      <div className="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-t-3xl sm:rounded-2xl p-5 md:p-6 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
-        <div className="flex items-center justify-between">
-          <h3 className="font-bold text-base md:text-lg text-white">
-            {transacaoEditando ? 'Editar Lançamento' : 'Novo Lançamento'}
-          </h3>
-          <button
-            onClick={onFechar}
-            className="p-1.5 rounded-full bg-zinc-800 text-zinc-400 hover:text-white transition cursor-pointer"
-          >
-            <X size={18} />
-          </button>
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+      onClick={onFechar}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-card border border-subtle w-full max-w-lg rounded-t-[28px] sm:rounded-[26px] p-5 md:p-6 space-y-4 shadow-2xl max-h-[93vh] overflow-y-auto"
+      >
+        {/* Alça mobile + cabeçalho */}
+        <div className="flex flex-col items-center">
+          <div className="w-9 h-1 rounded-full bg-track mb-3 sm:hidden" />
+          <div className="w-full flex items-center justify-between">
+            <h3 className="font-bold text-lg text-ink tracking-tight">
+              {transacaoEditando ? 'Editar lançamento' : 'Novo lançamento'}
+            </h3>
+            <button
+              type="button"
+              onClick={onFechar}
+              className="w-8 h-8 rounded-full bg-surface text-muted hover:text-ink flex items-center justify-center transition cursor-pointer"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
 
-        {/* TIPO DE LANÇAMENTO */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 bg-zinc-950 p-1.5 rounded-xl border border-zinc-800">
-          <button
-            type="button"
-            onClick={() => handleTrocarTipo('despesa')}
-            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tipo === 'despesa' ? 'bg-rose-500 text-white' : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Gastei
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTrocarTipo('receita')}
-            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tipo === 'receita'
-                ? 'bg-emerald-500 text-zinc-950'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Recebi
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTrocarTipo('poupanca')}
-            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tipo === 'poupanca'
-                ? 'bg-sky-500 text-zinc-950'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Guardei
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTrocarTipo('resgate_poupanca')}
-            className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tipo === 'resgate_poupanca'
-                ? 'bg-amber-500 text-zinc-950'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Tirei Poupança
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTrocarTipo('transferencia_interna')}
-            className={`col-span-2 sm:col-span-1 py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
-              tipo === 'transferencia_interna'
-                ? 'bg-zinc-200 text-zinc-950'
-                : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            Neutro (⇄)
-          </button>
-        </div>
+        {/* TIPO PRINCIPAL (Despesa / Receita) + SECUNDÁRIOS COMPACTOS */}
+        <div className="space-y-2">
+          <SegmentedPill
+            options={[
+              { value: 'despesa' as TransactionType, label: 'Despesa' },
+              { value: 'receita' as TransactionType, label: 'Receita' },
+            ]}
+            value={tipo === 'receita' ? 'receita' : tipo === 'despesa' ? 'despesa' : ('' as TransactionType)}
+            onChange={(v) => handleTrocarTipo(v)}
+          />
 
-        {/* RESPONSÁVEL */}
-        <div>
-          <label className="text-xs text-zinc-400 font-medium">
-            {tipo === 'resgate_poupanca'
-              ? 'Quem retirou da poupança?'
-              : 'De quem é esse registro?'}
-          </label>
-          <div className="grid grid-cols-3 gap-2 mt-1.5">
-            {[pessoa1, pessoa2, 'Casal'].map((resp) => (
+          <div className="flex items-center justify-center gap-1.5">
+            {(
+              [
+                { id: 'poupanca', label: 'Guardar Poupança' },
+                { id: 'resgate_poupanca', label: 'Resgatar' },
+                { id: 'transferencia_interna', label: 'Neutro (⇄)' },
+              ] as const
+            ).map((opt) => (
               <button
+                key={opt.id}
                 type="button"
-                key={resp}
-                onClick={() => setResponsavel(resp)}
-                className={`py-2 px-3 rounded-xl text-xs md:text-sm font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
-                  responsavel === resp
-                    ? 'bg-zinc-100 text-zinc-950 border-white'
-                    : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:border-zinc-700'
+                onClick={() => handleTrocarTipo(opt.id)}
+                className={`pressable px-2.5 py-1 rounded-full text-[11px] font-semibold transition cursor-pointer ${
+                  tipo === opt.id
+                    ? 'bg-ink'
+                    : 'bg-surface text-muted hover:text-ink'
                 }`}
               >
-                {resp === 'Casal' ? <Users size={14} /> : <User size={14} />}
-                <span className="truncate">{resp}</span>
+                {opt.label}
               </button>
             ))}
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-zinc-400 font-medium">Valor (R$)</label>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {/* VALOR EM DESTAQUE (ESTILO CONTROLADOR-DE-GASTOS) */}
+          <div className="bg-surface rounded-[18px] px-4 py-3 text-center">
+            <label className="text-[11px] text-muted font-semibold uppercase tracking-wider block">
+              Valor
+            </label>
+            <div className="flex items-baseline justify-center gap-1.5 mt-1">
+              <span className="text-lg font-bold text-faint">R$</span>
               <input
                 type="text"
                 inputMode="decimal"
                 required
-                placeholder="Ex: 150,00"
+                autoFocus
+                placeholder="0,00"
                 value={valor}
                 onChange={(e) => setValor(e.target.value)}
-                className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-emerald-500"
+                className={`w-44 bg-transparent text-center text-3xl md:text-4xl font-bold tabular-nums tracking-tight focus:outline-none ${
+                  tipo === 'receita'
+                    ? 'text-positive'
+                    : tipo === 'poupanca'
+                    ? 'text-sky-accent'
+                    : tipo === 'despesa'
+                    ? 'text-accent'
+                    : 'text-ink'
+                }`}
               />
             </div>
-            <div>
-              <label className="text-xs text-zinc-400 font-medium">Data</label>
+          </div>
+
+          {/* DESCRIÇÃO + DATA + PESSOA (SEM CASAL!) */}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <div className="sm:col-span-7">
+              <label className="text-[11px] text-muted font-semibold block mb-1">
+                Descrição / Local
+              </label>
+              <input
+                type="text"
+                placeholder={
+                  tipo === 'resgate_poupanca'
+                    ? 'Motivo da retirada...'
+                    : 'Ex: Mercado, Uber, Salário...'
+                }
+                value={local}
+                onChange={(e) => handleChangeLocal(e.target.value)}
+                className="field-input w-full px-3.5 py-2.5 text-sm font-semibold"
+              />
+            </div>
+
+            <div className="sm:col-span-5">
+              <label className="text-[11px] text-muted font-semibold block mb-1">Data</label>
               <input
                 type="date"
                 required
                 value={data}
                 onChange={(e) => setData(e.target.value)}
-                className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-zinc-200 focus:outline-none focus:border-emerald-500"
+                className="field-input w-full px-3 py-2.5 text-sm font-semibold"
               />
             </div>
           </div>
 
+          {/* QUEM (APENAS 2 PESSOAS) */}
           <div>
-            <label className="text-xs text-zinc-400 font-medium">
-              {tipo === 'resgate_poupanca'
-                ? 'Motivo da Retirada / Onde foi usado'
-                : 'Onde foi / Descrição'}
+            <label className="text-[11px] text-muted font-semibold block mb-1.5">
+              De quem é este lançamento?
             </label>
-            <input
-              type="text"
-              required
-              placeholder={
-                tipo === 'resgate_poupanca'
-                  ? 'Ex: Compra da geladeira à vista, Imprevisto...'
-                  : 'Ex: Supermercado, iFood, Uber, Salário...'
-              }
-              value={local}
-              onChange={(e) => handleChangeLocal(e.target.value)}
-              className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
-            />
+            <div className="grid grid-cols-2 gap-2">
+              {[pessoa1, pessoa2].map((p) => {
+                const ativo = responsavel === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setResponsavel(p)}
+                    className={`pressable py-2.5 px-3 rounded-[13px] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      ativo
+                        ? 'bg-ink shadow-xs'
+                        : 'bg-surface text-muted hover:text-ink'
+                    }`}
+                  >
+                    <User size={14} />
+                    <span className="truncate">{p}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="text-xs text-zinc-400 font-medium flex items-center justify-between">
-                <span>Categoria</span>
-                {!categoriaAlteradaManual && sugerirCategoriaPorDescricao(local, tipo) && (
-                  <span className="text-[10px] text-emerald-400 flex items-center gap-0.5">
-                    <Sparkles size={10} /> Auto
-                  </span>
+          {/* CATEGORIAS EM CHIPS VISUAIS */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[11px] text-muted font-semibold">Categoria</label>
+              {autoSugerida && (
+                <span className="text-[10.5px] text-positive font-semibold inline-flex items-center gap-1">
+                  <Sparkles size={11} /> Sugerida automaticamente
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {categorias.map((cat) => {
+                const ativo = categoria === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => {
+                      setCategoria(cat);
+                      setCategoriaManual(true);
+                    }}
+                    className={`pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                      ativo
+                        ? 'bg-ink'
+                        : 'bg-surface text-ink hover:opacity-80'
+                    }`}
+                  >
+                    <CategoryIcon categoria={cat} size={13} />
+                    <span>{cat}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* FORMA DE PAGAMENTO */}
+          <div>
+            <label className="text-[11px] text-muted font-semibold block mb-1.5">
+              {tipo === 'receita' ? 'Onde entrou?' : 'Forma de pagamento'}
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'Pix/Débito', label: 'Pix / Débito', icon: Landmark },
+                  ...(tipo === 'despesa'
+                    ? [{ id: 'Cartão de Crédito' as PaymentMethod, label: 'Cartão', icon: CreditCardIcon }]
+                    : []),
+                  { id: 'Dinheiro', label: 'Dinheiro', icon: Banknote },
+                ] as const
+              ).map((m) => {
+                const Icone = m.icon;
+                const ativo = metodoPagamento === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => handleTrocarMetodo(m.id)}
+                    className={`pressable py-2 px-2 rounded-[13px] text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      ativo ? 'bg-ink' : 'bg-surface text-muted hover:text-ink'
+                    }`}
+                  >
+                    <Icone size={14} />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SELEÇÃO DE CARTÃO (SE CARTÃO DE CRÉDITO) */}
+          {tipo === 'despesa' && metodoPagamento === 'Cartão de Crédito' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-muted font-semibold">Qual cartão?</span>
+                {onAbrirCartoes && (
+                  <button
+                    type="button"
+                    onClick={onAbrirCartoes}
+                    className="text-[11px] text-accent font-semibold hover:underline cursor-pointer"
+                  >
+                    + Gerenciar cartões
+                  </button>
                 )}
-              </label>
-              <select
-                value={categoria}
-                onChange={(e) => {
-                  setCategoria(e.target.value);
-                  setCategoriaAlteradaManual(true);
-                }}
-                className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-zinc-200 focus:outline-none focus:border-emerald-500"
-              >
-                {listaCategoriasAtuais.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="text-xs text-zinc-400 font-medium">Método</label>
-              <select
-                value={metodoPagamento}
-                onChange={(e) => setMetodoPagamento(e.target.value as PaymentMethod)}
-                className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-zinc-200 focus:outline-none focus:border-emerald-500"
-              >
-                <option value="Pix/Débito">Pix / Débito</option>
-                <option value="Cartão de Crédito">Cartão de Crédito</option>
-                <option value="Dinheiro">Dinheiro</option>
-              </select>
-            </div>
-          </div>
-
-          {!transacaoEditando && tipo === 'despesa' && metodoPagamento === 'Cartão de Crédito' && (
-            <div>
-              <label className="text-xs text-zinc-400 font-medium">Parcelas</label>
-              <input
-                type="number"
-                min={1}
-                max={24}
-                value={parcelas}
-                onChange={(e) => setParcelas(Number(e.target.value))}
-                className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2 text-sm text-white"
-              />
+              </div>
+              {cartoes.length === 0 ? (
+                <p className="text-[11px] text-muted bg-surface rounded-xl px-3 py-2">
+                  Nenhum cartão cadastrado ainda. Você pode salvar mesmo assim ou cadastrar seus cartões em{' '}
+                  <strong>Gerenciar cartões</strong>.
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {cartoes.map((c) => {
+                    const sel = cartaoNome === c.nome;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => setCartaoNome(sel ? '' : c.nome)}
+                        className={`pressable inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold cursor-pointer ${
+                          sel ? 'bg-ink' : 'bg-surface text-ink'
+                        }`}
+                      >
+                        <CreditCardIcon size={13} />
+                        <span>{c.nome}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
+          {/* PARCELAMENTO / RECORRÊNCIA (SOMENTE NOVO LANÇAMENTO) */}
+          {!transacaoEditando && (tipo === 'despesa' || tipo === 'receita') && (
+            <div className="space-y-2.5">
+              <SegmentedPill
+                compact
+                options={modosDisponiveis.map((m) => ({ value: m.value, label: m.label }))}
+                value={modoParcela}
+                onChange={(v) => setModoParcela(v as 'avista' | 'parcelado' | 'recorrente')}
+              />
+
+              {modoParcela !== 'avista' && (
+                <div className="bg-surface rounded-[16px] p-3.5 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-ink">
+                      {modoParcela === 'recorrente'
+                        ? 'Repetir por quantos meses?'
+                        : 'Quantas parcelas?'}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setParcelas((n) => Math.max(2, n - 1))}
+                        className="pressable w-8 h-8 rounded-full bg-card border border-subtle flex items-center justify-center text-ink cursor-pointer"
+                      >
+                        <Minus size={14} />
+                      </button>
+                      <span className="text-sm font-bold tabular-nums w-10 text-center">
+                        {parcelas}x
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setParcelas((n) => Math.min(24, n + 1))}
+                        className="pressable w-8 h-8 rounded-full bg-card border border-subtle flex items-center justify-center text-ink cursor-pointer"
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {modoParcela === 'parcelado' && (
+                    <SegmentedPill
+                      compact
+                      options={[
+                        { value: 'total', label: 'Valor total' },
+                        { value: 'parcela', label: 'Valor da parcela' },
+                      ]}
+                      value={valorEhTotal ? 'total' : 'parcela'}
+                      onChange={(v) => setValorEhTotal(v === 'total')}
+                    />
+                  )}
+
+                  <p className="text-[11.5px] text-muted">
+                    {valorNumerico <= 0
+                      ? 'Digite o valor acima para ver o resumo.'
+                      : modoParcela === 'recorrente'
+                      ? `${formatarMoeda(valorNumerico)}/mês durante ${parcelas} meses · total ${formatarMoeda(
+                          valorNumerico * parcelas
+                        )}`
+                      : `${parcelas}x de ${formatarMoeda(valorParcelaPreview)} · total ${formatarMoeda(
+                          valorTotalPreview
+                        )}`}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAGS OPCIONAIS (RECOLHÍVEL PARA MANTER SIMPLES) */}
           <div>
-            <label className="text-xs text-zinc-400 font-medium">Tags (opcional)</label>
-            <input
-              type="text"
-              placeholder="Ex: ifood, casamento, fds"
-              value={tags}
-              onChange={(e) => setTags(e.target.value)}
-              className="w-full mt-1 bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
-            />
+            {!mostrarTags ? (
+              <button
+                type="button"
+                onClick={() => setMostrarTags(true)}
+                className="text-xs text-muted hover:text-ink inline-flex items-center gap-1.5 font-medium cursor-pointer"
+              >
+                <Tag size={12} /> + Adicionar tags (opcional)
+              </button>
+            ) : (
+              <div>
+                <label className="text-[11px] text-muted font-semibold block mb-1">
+                  Tags separadas por vírgula
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: ifood, casamento, fds"
+                  value={tags}
+                  onChange={(e) => setTags(e.target.value)}
+                  className="field-input w-full px-3.5 py-2 text-xs font-medium"
+                />
+              </div>
+            )}
           </div>
 
           <button
             type="submit"
-            disabled={salvando}
-            className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-zinc-950 font-bold py-3 rounded-xl text-sm transition cursor-pointer"
+            disabled={salvando || valorNumerico <= 0}
+            className={`pressable w-full py-3.5 rounded-full text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-40 ${
+              salvoOk ? 'bg-[var(--positive)] text-white' : 'bg-ink hover:opacity-90'
+            }`}
           >
-            {salvando
-              ? 'Salvando...'
-              : transacaoEditando
-              ? 'Salvar Alterações'
-              : 'Salvar Lançamento'}
+            {salvoOk ? (
+              <>
+                <Check size={17} /> Salvo!
+              </>
+            ) : salvando ? (
+              'Salvando...'
+            ) : transacaoEditando ? (
+              'Salvar alterações'
+            ) : modoParcela === 'parcelado' ? (
+              `Adicionar em ${parcelas}x`
+            ) : modoParcela === 'recorrente' ? (
+              `Adicionar recorrente (${parcelas} meses)`
+            ) : tipo === 'receita' ? (
+              'Adicionar receita'
+            ) : tipo === 'poupanca' ? (
+              'Guardar na poupança'
+            ) : tipo === 'resgate_poupanca' ? (
+              'Registrar resgate'
+            ) : tipo === 'transferencia_interna' ? (
+              'Registrar movimentação neutra'
+            ) : (
+              'Adicionar despesa'
+            )}
           </button>
         </form>
       </div>

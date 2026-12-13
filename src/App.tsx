@@ -411,6 +411,7 @@ export default function App() {
               dadosPoupancaGlobal={store.dadosPoupancaGlobal}
               orcamentos={store.orcamentos}
               cartoes={store.cartoes}
+              faturasTotais={store.faturasTotais}
               itensEnxoval={store.itensEnxoval}
               qtdObsDoMes={qtdObsDoMes}
               saldosFimMesAtual={store.saldosFimMesAtual}
@@ -422,6 +423,7 @@ export default function App() {
               onExcluirParcelasPorEscopo={store.excluirParcelasPorEscopo}
               onImportarExtrato={store.importarExtrato}
               onRemoverSaldoFimMes={store.removerSaldoFimMes}
+              onConverterPagamentoFatura={store.converterPagamentoFaturaParaTransferencia}
               onIrParaExtrato={() => {
                 setAba('extrato');
                 setExtratoSub('lancamentos');
@@ -457,6 +459,8 @@ export default function App() {
               observacoesMes={store.observacoesMes}
               saldosFimMesAtual={store.saldosFimMesAtual}
               todosSaldosFimMes={store.saldosFimMes}
+              cartoes={store.cartoes}
+              faturasTotais={store.faturasTotais}
               onEditarTransacao={abrirEditarLancamento}
               onExcluirTransacao={store.excluirTransacao}
               onExcluirParcelasPorEscopo={store.excluirParcelasPorEscopo}
@@ -465,6 +469,7 @@ export default function App() {
               onAlterarLote={store.alterarTransacoesLote}
               onImportarExtrato={store.importarExtrato}
               onRemoverSaldoFimMes={store.removerSaldoFimMes}
+              onConverterPagamentoFatura={store.converterPagamentoFaturaParaTransferencia}
               onSalvarObservacao={store.salvarObservacao}
               onAlternarResolvidoObs={store.alternarResolvidoObs}
               onExcluirObservacao={store.excluirObservacao}
@@ -479,6 +484,9 @@ export default function App() {
               pessoa2={store.pessoa2}
               filtroPessoaGlobal={store.filtroPessoaGlobal}
               transacoesDoMes={store.transacoesDoMes}
+              todasTransacoesDoMes={store.transacoes.filter((t) =>
+                t.data.startsWith(store.mesSelecionado)
+              )}
               dadosPoupancaGlobal={store.dadosPoupancaGlobal}
               metaPoupanca={store.metaPoupanca}
               metas={store.metas}

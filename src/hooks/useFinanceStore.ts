@@ -47,6 +47,7 @@ import {
   upsertFaturaTotal,
 } from '../lib/creditPurchases';
 import { splitCents, toCents, toReais } from '../lib/money';
+import { normalizeBudgets } from '../lib/budgets';
 import { CATEGORIA_PAGAMENTO_FATURA_INTERNA } from '../lib/statements/cardReconciliation';
 
 const STORAGE_PREFIX = '@financas:casal';
@@ -126,7 +127,7 @@ export function useFinanceStore() {
     lerJsonLocal<number>(`${STORAGE_PREFIX}:meta_poupanca`, 10000)
   );
   const [orcamentos, setOrcamentos] = useState<CategoryBudget[]>(() =>
-    lerJsonLocal<CategoryBudget[]>(`${STORAGE_PREFIX}:orcamentos`, ORCAMENTOS_INICIAIS)
+    normalizeBudgets(lerJsonLocal<CategoryBudget[]>(`${STORAGE_PREFIX}:orcamentos`, ORCAMENTOS_INICIAIS))
   );
   const [cartoes, setCartoes] = useState<CreditCard[]>(() =>
     lerJsonLocal<CreditCard[]>(`${STORAGE_PREFIX}:cartoes`, []).map(normalizarCartao)
@@ -185,7 +186,7 @@ export function useFinanceStore() {
       }
       if (snapshot.config.pessoa1) setPessoa1(snapshot.config.pessoa1);
       if (snapshot.config.pessoa2) setPessoa2(snapshot.config.pessoa2);
-      if (snapshot.config.orcamentos) setOrcamentos(snapshot.config.orcamentos);
+      if (snapshot.config.orcamentos) setOrcamentos(normalizeBudgets(snapshot.config.orcamentos));
       if (snapshot.config.cartoes) setCartoes(snapshot.config.cartoes.map(normalizarCartao));
       if (snapshot.config.metas) setMetas(snapshot.config.metas);
       if (snapshot.config.faturasTotais) setFaturasTotais(snapshot.config.faturasTotais);
@@ -673,8 +674,9 @@ export function useFinanceStore() {
   // --- ORÇAMENTOS, METAS, CARTÕES E PERFIL ---
   const salvarOrcamentos = useCallback(
     async (novos: CategoryBudget[]) => {
-      setOrcamentos(novos);
-      await persistirConfig({ orcamentos: novos });
+      const normalizados = normalizeBudgets(novos);
+      setOrcamentos(normalizados);
+      await persistirConfig({ orcamentos: normalizados });
     },
     [persistirConfig]
   );

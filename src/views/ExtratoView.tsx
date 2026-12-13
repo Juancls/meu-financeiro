@@ -1,11 +1,13 @@
 import { useState, useMemo } from 'react';
-import { Search, CheckSquare, Trash2, X, List, CreditCard } from 'lucide-react';
+import { Search, CheckSquare, Trash2, X, List, CreditCard as CreditCardIcon } from 'lucide-react';
 import type { EscopoParcela } from '../lib/creditPurchases';
 import {
   type Transaction,
   type TransactionType,
   type PaymentMethod,
   type CategoryBudget,
+  type CreditCard,
+  type FaturaCartaoTotal,
   type ObservacaoMes,
   type SaldoFinalBancoMes,
   type ExtratoSubTab,
@@ -33,6 +35,8 @@ interface ExtratoViewProps {
   observacoesMes: ObservacaoMes[];
   saldosFimMesAtual: SaldoFinalBancoMes[];
   todosSaldosFimMes: SaldoFinalBancoMes[];
+  cartoes: CreditCard[];
+  faturasTotais: FaturaCartaoTotal[];
   onEditarTransacao: (t: Transaction) => void;
   onExcluirTransacao: (id: string) => void;
   onExcluirParcelasPorEscopo: (t: Transaction, escopo: EscopoParcela) => Promise<void>;
@@ -44,6 +48,7 @@ interface ExtratoViewProps {
   ) => Promise<void>;
   onImportarExtrato: (novos: Transaction[], saldos: SaldoFinalBancoMes[]) => Promise<void>;
   onRemoverSaldoFimMes: (id: string) => Promise<void>;
+  onConverterPagamentoFatura: (id: string) => Promise<void>;
   onSalvarObservacao: (obs: ObservacaoMes) => Promise<void>;
   onAlternarResolvidoObs: (obs: ObservacaoMes) => Promise<void>;
   onExcluirObservacao: (id: string) => Promise<void>;
@@ -62,6 +67,8 @@ export function ExtratoView({
   observacoesMes,
   saldosFimMesAtual,
   todosSaldosFimMes,
+  cartoes,
+  faturasTotais,
   onEditarTransacao,
   onExcluirTransacao,
   onExcluirParcelasPorEscopo,
@@ -70,6 +77,7 @@ export function ExtratoView({
   onAlterarLote,
   onImportarExtrato,
   onRemoverSaldoFimMes,
+  onConverterPagamentoFatura,
   onSalvarObservacao,
   onAlternarResolvidoObs,
   onExcluirObservacao,
@@ -190,7 +198,7 @@ export function ExtratoView({
                 onClick={onAbrirCompraCredito}
                 className="pressable inline-flex items-center gap-1.5 bg-accent-soft px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
               >
-                <CreditCard size={14} />
+                <CreditCardIcon size={14} />
                 <span>Compra no crédito</span>
               </button>
 
@@ -201,8 +209,11 @@ export function ExtratoView({
                 transacoesExistentes={todasTransacoes}
                 saldosMesAtual={saldosFimMesAtual}
                 todosSaldos={todosSaldosFimMes}
+                cartoes={cartoes}
+                faturasTotais={faturasTotais}
                 onImportar={onImportarExtrato}
                 onRemoverSaldoFimMes={onRemoverSaldoFimMes}
+                onConverterPagamentoFatura={onConverterPagamentoFatura}
               />
 
               <ExportadorRelatorio

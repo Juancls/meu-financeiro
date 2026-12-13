@@ -40,6 +40,7 @@ import {
 import { toReais } from '../lib/money';
 import { parseBRLToCents } from '../lib/statements/shared/money';
 import { detectPaidAsExpenseForCycle } from '../lib/statements/cardReconciliation';
+import { avaliarStatusOrcamento, obterLimiteParaVisao } from '../lib/budgets';
 import {
   SoftCard,
   SegmentedPill,
@@ -486,7 +487,9 @@ export function AbaAnalise({
                     const pct =
                       totalDespesasMes > 0 ? Math.round((item.total / totalDespesasMes) * 100) : 0;
                     const orc = orcamentos.find((o) => o.categoria === item.categoria);
-                    const estourou = Boolean(orc && orc.limite > 0 && item.total > orc.limite);
+                    const limiteVisao = orc ? obterLimiteParaVisao(orc, filtroPessoaGlobal) : null;
+                    const statusOrc = avaliarStatusOrcamento(item.total, limiteVisao);
+                    const estourou = statusOrc.estourou;
                     return (
                       <div key={item.categoria} className="space-y-1">
                         <div className="flex items-center justify-between text-xs">
@@ -496,7 +499,11 @@ export function AbaAnalise({
                               style={{ backgroundColor: item.cor }}
                             />
                             {item.categoria}
-                            {estourou && <Pill tone="accent">Acima do teto</Pill>}
+                            {estourou ? (
+                              <Pill tone="accent">Acima do teto</Pill>
+                            ) : statusOrc.emAlerta ? (
+                              <Pill tone="accent">{statusOrc.pct}% do teto</Pill>
+                            ) : null}
                           </span>
                           <span className="tabular-nums text-muted">
                             <strong className="text-ink">{formatarMoeda(item.total)}</strong> ({pct}
@@ -505,7 +512,7 @@ export function AbaAnalise({
                         </div>
                         <ProgressBar
                           ratio={totalDespesasMes > 0 ? item.total / totalDespesasMes : 0}
-                          tone={estourou ? 'accent' : 'ink'}
+                          tone={statusOrc.emAlerta ? 'accent' : 'ink'}
                         />
                       </div>
                     );

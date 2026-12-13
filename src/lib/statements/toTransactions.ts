@@ -8,6 +8,7 @@ import {
   type TransactionType,
   aplicarCartaoNasTags,
 } from '../../types';
+import { toReais } from '../money';
 import type { ParsedStatement, RawEntry } from './types';
 
 export interface EntryClassification {
@@ -32,7 +33,7 @@ export interface ToTransactionsOptions {
 
 /** Converte centavos inteiros para reais com precisão de 2 casas. */
 export function centsToReais(cents: number): number {
-  return Math.round(cents) / 100;
+  return toReais(cents);
 }
 
 function defaultId(entry: RawEntry, index: number): string {
@@ -76,7 +77,7 @@ export function toTransactions(
     return {
       id: opts.createId ? opts.createId(entry, index) : defaultId(entry, index),
       tipo,
-      valor: centsToReais(Math.abs(entry.amountCents)),
+      valor: toReais(Math.abs(entry.amountCents)),
       data: entry.date,
       local,
       categoria,

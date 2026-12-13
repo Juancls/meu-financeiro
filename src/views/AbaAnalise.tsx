@@ -22,6 +22,7 @@ import {
   type CategoryBudget,
   type ObservacaoMes,
   type CreditCard,
+  type FaturaCartaoTotal,
   type SaldoFinalBancoMes,
   type AnaliseSubTab,
   CORES_CATEGORIA,
@@ -32,6 +33,13 @@ import {
   nomeMesAno,
   calcularCicloCartao,
 } from '../types';
+import {
+  calcularCicloFechadoAnterior,
+  conferirFaturaCiclo,
+} from '../lib/creditPurchases';
+import { toReais } from '../lib/money';
+import { parseBRLToCents } from '../lib/statements/shared/money';
+import { detectPaidAsExpenseForCycle } from '../lib/statements/cardReconciliation';
 import {
   SoftCard,
   SegmentedPill,
@@ -55,8 +63,13 @@ interface AbaAnaliseProps {
   observacoesMes: ObservacaoMes[];
   saldosFimMesAtual: SaldoFinalBancoMes[];
   cartoes: CreditCard[];
+  faturasTotais: FaturaCartaoTotal[];
   onAbrirCartoes: () => void;
+  onAbrirCompraCredito: () => void;
   onDefinirCartaoFavorito: (id: string) => Promise<void>;
+  onSalvarTotalFatura: (total: FaturaCartaoTotal) => Promise<void>;
+  onExcluirTotalFatura: (cartaoId: string, cicloFim: string) => Promise<void>;
+  onConverterPagamentoFatura: (transacaoId: string) => Promise<void>;
 }
 
 export function AbaAnalise({
@@ -72,10 +85,17 @@ export function AbaAnalise({
   observacoesMes,
   saldosFimMesAtual,
   cartoes,
+  faturasTotais,
   onAbrirCartoes,
+  onAbrirCompraCredito,
   onDefinirCartaoFavorito,
+  onSalvarTotalFatura,
+  onExcluirTotalFatura,
+  onConverterPagamentoFatura,
 }: AbaAnaliseProps) {
   const [janelaMeses, setJanelaMeses] = useState<'3' | '6'>('6');
+  const [rascunhosFatura, setRascunhosFatura] = useState<Record<string, string>>({});
+  const [erroFatura, setErroFatura] = useState<Record<string, string>>({});
 
   const totalDespesasMes = useMemo(
     () =>
@@ -631,18 +651,29 @@ export function AbaAnalise({
       {/* ==================== 3. CARTÕES ==================== */}
       {subTab === 'cartoes' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-base font-bold text-ink">Cartões de crédito</h2>
-              <p className="text-xs text-muted">Ciclo atual, fechamento e limite utilizado</p>
+              <p className="text-xs text-muted">
+                Ciclo atual, conferência da fatura fechada e limite utilizado
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={onAbrirCartoes}
-              className="pressable inline-flex items-center gap-1.5 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
-            >
-              <Plus size={14} /> Gerenciar cartões
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onAbrirCompraCredito}
+                className="pressable inline-flex items-center gap-1.5 bg-accent-soft px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
+              >
+                <CreditCardIcon size={14} /> Compra no crédito
+              </button>
+              <button
+                type="button"
+                onClick={onAbrirCartoes}
+                className="pressable inline-flex items-center gap-1.5 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
+              >
+                <Plus size={14} /> Gerenciar cartões
+              </button>
+            </div>
           </div>
 
           {cartoes.length === 0 ? (
@@ -664,7 +695,71 @@ export function AbaAnalise({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {cartoes.map((card) => {
                 const ciclo = calcularCicloCartao(card, todasTransacoes);
+                const cicloFechado = calcularCicloFechadoAnterior(card, todasTransacoes);
                 const uso = card.limite > 0 ? ciclo.gastoCiclo / card.limite : 0;
+                const chaveFatura = `${card.id}:${cicloFechado.fimISO}`;
+                const faturaSalva = faturasTotais.find(
+                  (f) => f.cartaoId === card.id && f.cicloFim === cicloFechado.fimISO
+                );
+                const valorInput =
+                  rascunhosFatura[chaveFatura] !== undefined
+                    ? rascunhosFatura[chaveFatura]
+                    : faturaSalva
+                    ? toReais(faturaSalva.totalFaturaCents).toFixed(2).replace('.', ',')
+                    : '';
+                const conferencia = faturaSalva
+                  ? conferirFaturaCiclo(cicloFechado.lancadoCents, faturaSalva.totalFaturaCents)
+                  : null;
+                const alertaPagamentoDespesa = detectPaidAsExpenseForCycle(
+                  card,
+                  cicloFechado,
+                  todasTransacoes
+                );
+
+                const salvarFaturaCard = async () => {
+                  const texto = valorInput.trim();
+                  if (!texto) {
+                    if (faturaSalva) {
+                      await onExcluirTotalFatura(card.id, cicloFechado.fimISO);
+                    }
+                    setRascunhosFatura((prev) => {
+                      const next = { ...prev };
+                      delete next[chaveFatura];
+                      return next;
+                    });
+                    setErroFatura((prev) => {
+                      const next = { ...prev };
+                      delete next[chaveFatura];
+                      return next;
+                    });
+                    return;
+                  }
+                  const cents = parseBRLToCents(texto);
+                  if (cents === null || cents < 0) {
+                    setErroFatura((prev) => ({
+                      ...prev,
+                      [chaveFatura]: 'Informe um valor válido em reais (até 2 casas).',
+                    }));
+                    return;
+                  }
+                  setErroFatura((prev) => {
+                    const next = { ...prev };
+                    delete next[chaveFatura];
+                    return next;
+                  });
+                  await onSalvarTotalFatura({
+                    cartaoId: card.id,
+                    cicloFim: cicloFechado.fimISO,
+                    totalFaturaCents: cents,
+                    atualizadoEm: new Date().toISOString(),
+                  });
+                  setRascunhosFatura((prev) => {
+                    const next = { ...prev };
+                    delete next[chaveFatura];
+                    return next;
+                  });
+                };
+
                 return (
                   <SoftCard key={card.id} className="space-y-3">
                     <div className="flex items-center justify-between">
@@ -676,6 +771,7 @@ export function AbaAnalise({
                           <p className="text-sm font-bold text-ink">{card.nome}</p>
                           <p className="text-[11px] text-muted">
                             Fecha dia {card.diaFechamento}
+                            {card.diaVencimento ? ` · Vence dia ${card.diaVencimento}` : ''}
                             {card.responsavel ? ` · ${card.responsavel}` : ''}
                           </p>
                         </div>
@@ -713,8 +809,104 @@ export function AbaAnalise({
                     )}
 
                     <p className="text-[11px] text-muted">
-                      Ciclo: {formatarDataBR(ciclo.inicioISO)} a {formatarDataBR(ciclo.fimISO)}
+                      Ciclo atual: {formatarDataBR(ciclo.inicioISO)} a {formatarDataBR(ciclo.fimISO)}
                     </p>
+
+                    {/* CONFERÊNCIA DA FATURA FECHADA */}
+                    <div className="pt-3 border-t border-subtle space-y-2">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-ink">
+                          Fatura de {cicloFechado.rotulo}
+                        </span>
+                        <span className="text-[11px] text-muted tabular-nums">
+                          Lançado:{' '}
+                          <strong className="text-ink">
+                            {formatarMoeda(toReais(cicloFechado.lancadoCents))}
+                          </strong>
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1 bg-surface border border-subtle rounded-xl px-2.5 py-1.5 flex-1">
+                          <span className="text-[11px] text-muted font-semibold">
+                            Total da fatura R$
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            placeholder="0,00"
+                            value={valorInput}
+                            onChange={(e) =>
+                              setRascunhosFatura((prev) => ({
+                                ...prev,
+                                [chaveFatura]: e.target.value,
+                              }))
+                            }
+                            className="w-full bg-transparent text-xs font-bold text-ink text-right tabular-nums focus:outline-none"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={salvarFaturaCard}
+                          className="pressable px-3 py-1.5 rounded-xl bg-ink text-xs font-semibold cursor-pointer shrink-0"
+                        >
+                          Salvar
+                        </button>
+                      </div>
+
+                      {erroFatura[chaveFatura] && (
+                        <p className="text-[11px] text-accent font-semibold">
+                          {erroFatura[chaveFatura]}
+                        </p>
+                      )}
+
+                      {conferencia && (
+                        <div className="bg-surface rounded-xl px-3 py-2 space-y-1 text-xs">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="text-muted tabular-nums">
+                              Informado:{' '}
+                              <strong className="text-ink">
+                                {formatarMoeda(toReais(conferencia.totalInformadoCents))}
+                              </strong>
+                            </span>
+                            {conferencia.status === 'conferido' ? (
+                              <Pill tone="positive">✔ Conferido</Pill>
+                            ) : conferencia.status === 'faltando' ? (
+                              <Pill tone="amber">
+                                ⚠ Faltam {formatarMoeda(toReais(conferencia.diferencaCents))}
+                              </Pill>
+                            ) : (
+                              <Pill tone="accent">
+                                ✖ Lançado a mais{' '}
+                                {formatarMoeda(toReais(Math.abs(conferencia.diferencaCents)))}
+                              </Pill>
+                            )}
+                          </div>
+                          <p className="text-[10.5px] text-muted">
+                            A conferência é informativa — o app nunca ajusta lançamentos sozinho.
+                          </p>
+                        </div>
+                      )}
+
+                      {alertaPagamentoDespesa && (
+                        <div className="bg-amber-soft rounded-xl px-3 py-2.5 space-y-2 text-xs">
+                          <p className="font-semibold leading-snug">
+                            {alertaPagamentoDespesa.mensagem}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onConverterPagamentoFatura(
+                                alertaPagamentoDespesa.transacaoPagamento.id
+                              )
+                            }
+                            className="pressable px-3 py-1.5 rounded-full bg-ink text-[11px] font-semibold cursor-pointer"
+                          >
+                            Converter para transferência interna (⇄)
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </SoftCard>
                 );
               })}

@@ -30,6 +30,7 @@ import { SoftCard, AmountDisplay, ProgressBar, Pill, EmptyState } from '../compo
 import { CardTransacao } from '../components/CardTransacao';
 import { ImportadorExtratoBancario } from '../components/ImportadorExtratoBancario';
 import { somarSaldos } from '../lib/saldosFechamento';
+import type { EscopoParcela } from '../lib/creditPurchases';
 
 interface HomeViewProps {
   mesSelecionado: string;
@@ -62,6 +63,7 @@ interface HomeViewProps {
   onRepetirContasFixas: () => Promise<void>;
   onEditarTransacao: (t: Transaction) => void;
   onExcluirTransacao: (id: string) => void;
+  onExcluirParcelasPorEscopo: (t: Transaction, escopo: EscopoParcela) => Promise<void>;
   onImportarExtrato: (novos: Transaction[], saldos: SaldoFinalBancoMes[]) => Promise<void>;
   onRemoverSaldoFimMes: (id: string) => Promise<void>;
   onIrParaExtrato: () => void;
@@ -92,6 +94,7 @@ export function HomeView({
   onRepetirContasFixas,
   onEditarTransacao,
   onExcluirTransacao,
+  onExcluirParcelasPorEscopo,
   onImportarExtrato,
   onRemoverSaldoFimMes,
   onIrParaExtrato,
@@ -557,6 +560,7 @@ export function HomeView({
                 pessoa1={pessoa1}
                 onEditar={onEditarTransacao}
                 onExcluir={onExcluirTransacao}
+                onExcluirPorEscopo={onExcluirParcelasPorEscopo}
               />
             ))}
           </div>

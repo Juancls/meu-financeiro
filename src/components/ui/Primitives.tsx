@@ -14,6 +14,7 @@ import {
   ArrowDownLeft,
   PiggyBank,
   ArrowLeftRight,
+  CreditCard,
 } from 'lucide-react';
 import { separarMoeda } from '../../types';
 
@@ -230,6 +231,8 @@ export function CategoryIcon({
     case 'Movimentação Interna':
     case 'Pagamento de Fatura Própria':
       return <ArrowLeftRight size={size} className={className} />;
+    case 'Cartão (não detalhado)':
+      return <CreditCard size={size} className={className} />;
     default:
       return <CircleDot size={size} className={className} />;
   }

@@ -1,5 +1,6 @@
 import { useState, useMemo } from 'react';
-import { Search, CheckSquare, Trash2, X, List } from 'lucide-react';
+import { Search, CheckSquare, Trash2, X, List, CreditCard } from 'lucide-react';
+import type { EscopoParcela } from '../lib/creditPurchases';
 import {
   type Transaction,
   type TransactionType,
@@ -34,6 +35,8 @@ interface ExtratoViewProps {
   todosSaldosFimMes: SaldoFinalBancoMes[];
   onEditarTransacao: (t: Transaction) => void;
   onExcluirTransacao: (id: string) => void;
+  onExcluirParcelasPorEscopo: (t: Transaction, escopo: EscopoParcela) => Promise<void>;
+  onAbrirCompraCredito: () => void;
   onExcluirLote: (ids: string[]) => Promise<void>;
   onAlterarLote: (
     ids: string[],
@@ -61,6 +64,8 @@ export function ExtratoView({
   todosSaldosFimMes,
   onEditarTransacao,
   onExcluirTransacao,
+  onExcluirParcelasPorEscopo,
+  onAbrirCompraCredito,
   onExcluirLote,
   onAlterarLote,
   onImportarExtrato,
@@ -180,6 +185,15 @@ export function ExtratoView({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onAbrirCompraCredito}
+                className="pressable inline-flex items-center gap-1.5 bg-accent-soft px-3.5 py-2 rounded-full text-xs font-semibold cursor-pointer"
+              >
+                <CreditCard size={14} />
+                <span>Compra no crédito</span>
+              </button>
+
               <ImportadorExtratoBancario
                 mesSelecionado={mesSelecionado}
                 pessoa1={pessoa1}
@@ -446,6 +460,7 @@ export function ExtratoView({
                   pessoa1={pessoa1}
                   onEditar={onEditarTransacao}
                   onExcluir={onExcluirTransacao}
+                  onExcluirPorEscopo={onExcluirParcelasPorEscopo}
                   modoSelecao={modoSelecao}
                   selecionado={idsSelecionados.includes(t.id)}
                   onAlternarSelecao={alternarSelecao}

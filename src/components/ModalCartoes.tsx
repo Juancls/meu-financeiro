@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, CreditCard as CreditCardIcon, Star, Trash2, Plus } from 'lucide-react';
+import { X, CreditCard as CreditCardIcon, Star, Trash2, Plus, Pencil } from 'lucide-react';
 import {
   type CreditCard,
   type Transaction,
@@ -33,33 +33,58 @@ export function ModalCartoes({
   onExcluirCartao,
 }: ModalCartoesProps) {
   const [criando, setCriando] = useState(false);
+  const [editandoId, setEditandoId] = useState<string | null>(null);
   const [nome, setNome] = useState('');
   const [diaFechamento, setDiaFechamento] = useState('10');
+  const [diaVencimento, setDiaVencimento] = useState('');
   const [limite, setLimite] = useState('');
   const [responsavel, setResponsavel] = useState(pessoa1);
 
   if (!aberto) return null;
 
+  const limparForm = () => {
+    setCriando(false);
+    setEditandoId(null);
+    setNome('');
+    setDiaFechamento('10');
+    setDiaVencimento('');
+    setLimite('');
+    setResponsavel(pessoa1);
+  };
+
+  const iniciarEdicao = (card: CreditCard) => {
+    setEditandoId(card.id);
+    setCriando(true);
+    setNome(card.nome);
+    setDiaFechamento(String(card.diaFechamento));
+    setDiaVencimento(card.diaVencimento ? String(card.diaVencimento) : '');
+    setLimite(card.limite > 0 ? card.limite.toFixed(2).replace('.', ',') : '');
+    setResponsavel(card.responsavel || pessoa1);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const dia = Math.min(28, Math.max(1, parseInt(diaFechamento, 10) || 10));
+    const vencParsed = parseInt(diaVencimento, 10);
+    const vencValido =
+      !Number.isNaN(vencParsed) && vencParsed >= 1 && vencParsed <= 31 ? vencParsed : undefined;
     const limStr = limite.includes(',')
       ? limite.replace(/\./g, '').replace(',', '.')
       : limite;
     const limNum = parseFloat(limStr) || 0;
     if (!nome.trim()) return;
 
+    const existente = editandoId ? cartoes.find((c) => c.id === editandoId) : undefined;
     await onSalvarCartao({
-      id: `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: existente?.id ?? `card-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       nome: nome.trim(),
       diaFechamento: dia,
+      ...(vencValido !== undefined ? { diaVencimento: vencValido } : {}),
       limite: limNum,
+      favorito: existente?.favorito,
       responsavel,
     });
-    setNome('');
-    setDiaFechamento('10');
-    setLimite('');
-    setCriando(false);
+    limparForm();
   };
 
   return (
@@ -113,12 +138,21 @@ export function ModalCartoes({
                       <p className="text-sm font-bold text-ink truncate">{card.nome}</p>
                       <p className="text-[11px] text-muted">
                         Fecha dia {card.diaFechamento}
+                        {card.diaVencimento ? ` · Vence dia ${card.diaVencimento}` : ''}
                         {card.responsavel ? ` · ${card.responsavel}` : ''}
                       </p>
                     </div>
                   </div>
 
                   <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => iniciarEdicao(card)}
+                      className="p-1.5 rounded-lg text-faint hover:text-ink cursor-pointer transition"
+                      title="Editar cartão"
+                    >
+                      <Pencil size={15} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => onDefinirFavorito(card.id)}
@@ -168,10 +202,12 @@ export function ModalCartoes({
           })}
         </div>
 
-        {/* FORMULÁRIO DE NOVO CARTÃO */}
+        {/* FORMULÁRIO DE NOVO / EDITAR CARTÃO */}
         {criando ? (
           <form onSubmit={handleSubmit} className="bg-surface rounded-[18px] p-4 space-y-3">
-            <h4 className="text-xs font-bold text-ink">Novo cartão</h4>
+            <h4 className="text-xs font-bold text-ink">
+              {editandoId ? 'Editar cartão' : 'Novo cartão'}
+            </h4>
             <input
               type="text"
               required
@@ -181,10 +217,10 @@ export function ModalCartoes({
               onChange={(e) => setNome(e.target.value)}
               className="field-input w-full px-3 py-2 text-sm font-semibold bg-card"
             />
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-3 gap-2">
               <div>
                 <label className="text-[11px] text-muted font-semibold block mb-1">
-                  Dia fechamento (1-28)
+                  Fechamento
                 </label>
                 <input
                   type="number"
@@ -198,12 +234,26 @@ export function ModalCartoes({
               </div>
               <div>
                 <label className="text-[11px] text-muted font-semibold block mb-1">
+                  Vencimento
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={31}
+                  placeholder="Opcional"
+                  value={diaVencimento}
+                  onChange={(e) => setDiaVencimento(e.target.value)}
+                  className="field-input w-full px-3 py-2 text-sm font-semibold bg-card"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] text-muted font-semibold block mb-1">
                   Limite (R$)
                 </label>
                 <input
                   type="text"
                   inputMode="decimal"
-                  placeholder="Ex: 2500,00"
+                  placeholder="2500,00"
                   value={limite}
                   onChange={(e) => setLimite(e.target.value)}
                   className="field-input w-full px-3 py-2 text-sm font-semibold bg-card"
@@ -230,7 +280,7 @@ export function ModalCartoes({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setCriando(false)}
+                onClick={limparForm}
                 className="flex-1 py-2.5 rounded-full bg-card text-xs font-semibold text-muted cursor-pointer"
               >
                 Cancelar
@@ -239,7 +289,7 @@ export function ModalCartoes({
                 type="submit"
                 className="flex-2 py-2.5 rounded-full bg-ink text-xs font-semibold cursor-pointer"
               >
-                Salvar cartão
+                {editandoId ? 'Salvar alterações' : 'Salvar cartão'}
               </button>
             </div>
           </form>

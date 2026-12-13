@@ -7,6 +7,7 @@ import {
   type ObservacaoMes,
   type CategoryBudget,
   type CreditCard,
+  type FaturaCartaoTotal,
   type SavingsGoal,
   type SaldoFinalBancoMes,
   ORCAMENTOS_INICIAIS,
@@ -14,6 +15,7 @@ import {
   obterDataHojeLocal,
   normalizarTextoBusca,
   aplicarCartaoNasTags,
+  aplicarGrupoCompraNasTags,
 } from '../types';
 import {
   DB_CONTA_ID,
@@ -34,6 +36,18 @@ import {
   aplicarPlanoSaldo,
   removerSaldo,
 } from '../lib/saldosFechamento';
+import {
+  type EdicaoParcelaPatch,
+  type EscopoParcela,
+  adicionarMesesPreservandoDia,
+  montarTransacoesEditadasPorEscopo,
+  normalizarCartao,
+  removerFaturaTotal,
+  selecionarIdsPorEscopo,
+  upsertFaturaTotal,
+} from '../lib/creditPurchases';
+import { splitCents, toCents, toReais } from '../lib/money';
+import { CATEGORIA_PAGAMENTO_FATURA_INTERNA } from '../lib/statements/cardReconciliation';
 
 const STORAGE_PREFIX = '@financas:casal';
 const STORAGE_SALDOS_KEY = 'financas_saldos_fim_mes_v2_casal';
@@ -115,10 +129,13 @@ export function useFinanceStore() {
     lerJsonLocal<CategoryBudget[]>(`${STORAGE_PREFIX}:orcamentos`, ORCAMENTOS_INICIAIS)
   );
   const [cartoes, setCartoes] = useState<CreditCard[]>(() =>
-    lerJsonLocal<CreditCard[]>(`${STORAGE_PREFIX}:cartoes`, [])
+    lerJsonLocal<CreditCard[]>(`${STORAGE_PREFIX}:cartoes`, []).map(normalizarCartao)
   );
   const [metas, setMetas] = useState<SavingsGoal[]>(() =>
     lerJsonLocal<SavingsGoal[]>(`${STORAGE_PREFIX}:metas`, [])
+  );
+  const [faturasTotais, setFaturasTotais] = useState<FaturaCartaoTotal[]>(() =>
+    lerJsonLocal<FaturaCartaoTotal[]>(`${STORAGE_PREFIX}:faturas_totais`, [])
   );
 
   // --- DADOS PRINCIPAIS ---
@@ -169,8 +186,9 @@ export function useFinanceStore() {
       if (snapshot.config.pessoa1) setPessoa1(snapshot.config.pessoa1);
       if (snapshot.config.pessoa2) setPessoa2(snapshot.config.pessoa2);
       if (snapshot.config.orcamentos) setOrcamentos(snapshot.config.orcamentos);
-      if (snapshot.config.cartoes) setCartoes(snapshot.config.cartoes);
+      if (snapshot.config.cartoes) setCartoes(snapshot.config.cartoes.map(normalizarCartao));
       if (snapshot.config.metas) setMetas(snapshot.config.metas);
+      if (snapshot.config.faturasTotais) setFaturasTotais(snapshot.config.faturasTotais);
     }
 
     setSincronizando(false);
@@ -203,6 +221,7 @@ export function useFinanceStore() {
       localStorage.setItem(`${STORAGE_PREFIX}:orcamentos`, JSON.stringify(orcamentos));
       localStorage.setItem(`${STORAGE_PREFIX}:cartoes`, JSON.stringify(cartoes));
       localStorage.setItem(`${STORAGE_PREFIX}:metas`, JSON.stringify(metas));
+      localStorage.setItem(`${STORAGE_PREFIX}:faturas_totais`, JSON.stringify(faturasTotais));
       localStorage.setItem(`${STORAGE_PREFIX}:meta_poupanca`, JSON.stringify(metaPoupanca));
       localStorage.setItem(`${STORAGE_PREFIX}:pessoa1`, pessoa1);
       localStorage.setItem(`${STORAGE_PREFIX}:pessoa2`, pessoa2);
@@ -218,6 +237,7 @@ export function useFinanceStore() {
     orcamentos,
     cartoes,
     metas,
+    faturasTotais,
     metaPoupanca,
     pessoa1,
     pessoa2,
@@ -233,6 +253,7 @@ export function useFinanceStore() {
       orcamentos?: CategoryBudget[];
       cartoes?: CreditCard[];
       metas?: SavingsGoal[];
+      faturasTotais?: FaturaCartaoTotal[];
       senha?: string;
     }) => {
       await salvarConfigNuvem({
@@ -242,10 +263,11 @@ export function useFinanceStore() {
         orcamentos: overrides?.orcamentos ?? orcamentos,
         cartoes: overrides?.cartoes ?? cartoes,
         metas: overrides?.metas ?? metas,
+        faturasTotais: overrides?.faturasTotais ?? faturasTotais,
         senha: overrides?.senha,
       });
     },
-    [metaPoupanca, pessoa1, pessoa2, orcamentos, cartoes, metas]
+    [metaPoupanca, pessoa1, pessoa2, orcamentos, cartoes, metas, faturasTotais]
   );
 
   // --- NAVEGAÇÃO DE MÊS ---
@@ -388,26 +410,23 @@ export function useFinanceStore() {
       const qtd =
         dados.modoParcela === 'avista'
           ? 1
-          : Math.max(2, Math.min(24, Math.round(dados.parcelas || 2)));
+          : Math.max(2, Math.min(48, Math.round(dados.parcelas || 2)));
 
-      const valorCada =
+      const parcelasCents =
         dados.modoParcela === 'parcelado' && dados.valorEhTotal
-          ? Number((dados.valor / qtd).toFixed(2))
-          : Number(dados.valor.toFixed(2));
+          ? splitCents(toCents(dados.valor), qtd)
+          : Array.from({ length: qtd }, () => toCents(dados.valor));
 
-      const [anoBase, mesBase, diaBase] = dados.data.split('-').map(Number);
+      const ts = Date.now();
       const sufixo = Math.random().toString(36).substring(2, 7);
+      const grupoId = qtd > 1 && dados.modoParcela === 'parcelado' ? `${ts.toString(36)}-${sufixo}` : null;
+      const tagsFinais = grupoId
+        ? aplicarGrupoCompraNasTags(tagsComCartao, grupoId)
+        : tagsComCartao;
       const novas: Transaction[] = [];
 
       for (let i = 0; i < qtd; i++) {
-        // Evita transbordar fim de mês (ex: 31/01 -> 28/02)
-        const alvoMes = new Date(anoBase, mesBase - 1 + i, 1);
-        const ultimoDia = new Date(alvoMes.getFullYear(), alvoMes.getMonth() + 1, 0).getDate();
-        const diaSeguro = Math.min(diaBase, ultimoDia);
-        const dataStr = `${alvoMes.getFullYear()}-${String(alvoMes.getMonth() + 1).padStart(
-          2,
-          '0'
-        )}-${String(diaSeguro).padStart(2, '0')}`;
+        const dataStr = adicionarMesesPreservandoDia(dados.data, i);
 
         const parcelaInfo =
           qtd > 1
@@ -417,13 +436,13 @@ export function useFinanceStore() {
             : undefined;
 
         novas.push({
-          id: `${DB_CONTA_ID}-${Date.now()}-${sufixo}-${i}`,
+          id: `${DB_CONTA_ID}-${ts}-${sufixo}-${i}`,
           tipo: dados.tipo,
-          valor: valorCada,
+          valor: toReais(parcelasCents[i]),
           data: dataStr,
           local: dados.local,
           categoria: dados.categoria,
-          tags: tagsComCartao,
+          tags: [...tagsFinais],
           metodoPagamento: dados.metodoPagamento,
           parcelaInfo,
           responsavel: dados.responsavel,
@@ -447,6 +466,58 @@ export function useFinanceStore() {
     setTransacoes((prev) => prev.filter((t) => t.id !== id));
     await excluirTransacoesNuvem([id]);
   }, []);
+
+  const salvarCompraCredito = useCallback(async (lancamentos: Transaction[]) => {
+    if (lancamentos.length === 0) return;
+    setSalvando(true);
+    setTransacoes((prev) => [...lancamentos, ...prev]);
+    const erro = await salvarTransacoesNuvem(lancamentos);
+    if (erro) setErroNuvem(`Salvo localmente, mas falhou na nuvem (${erro}).`);
+    setSalvando(false);
+  }, []);
+
+  const editarParcelasPorEscopo = useCallback(
+    async (alvo: Transaction, escopo: EscopoParcela, patch: EdicaoParcelaPatch) => {
+      setSalvando(true);
+      const modificadas = montarTransacoesEditadasPorEscopo(transacoes, alvo, escopo, patch);
+      if (modificadas.length > 0) {
+        const mapa = new Map(modificadas.map((m) => [m.id, m]));
+        setTransacoes((prev) => prev.map((t) => mapa.get(t.id) ?? t));
+        const erro = await salvarTransacoesNuvem(modificadas);
+        if (erro) setErroNuvem(`Salvo localmente, mas falhou na nuvem (${erro}).`);
+      }
+      setSalvando(false);
+    },
+    [transacoes]
+  );
+
+  const excluirParcelasPorEscopo = useCallback(
+    async (alvo: Transaction, escopo: EscopoParcela) => {
+      const ids = selecionarIdsPorEscopo(transacoes, alvo, escopo);
+      if (ids.length === 0) return;
+      const conjunto = new Set(ids);
+      setTransacoes((prev) => prev.filter((t) => !conjunto.has(t.id)));
+      await excluirTransacoesNuvem(ids);
+    },
+    [transacoes]
+  );
+
+  const converterPagamentoFaturaParaTransferencia = useCallback(
+    async (id: string) => {
+      const alvo = transacoes.find((t) => t.id === id);
+      if (!alvo) return;
+      const atualizada: Transaction = {
+        ...alvo,
+        tipo: 'transferencia_interna',
+        categoria: CATEGORIA_PAGAMENTO_FATURA_INTERNA,
+        pendenteSync: false,
+      };
+      setTransacoes((prev) => prev.map((t) => (t.id === id ? atualizada : t)));
+      const erro = await salvarTransacoesNuvem([atualizada]);
+      if (erro) setErroNuvem(`Salvo localmente, mas falhou na nuvem (${erro}).`);
+    },
+    [transacoes]
+  );
 
   const excluirTransacoesLote = useCallback(async (ids: string[]) => {
     if (ids.length === 0) return;
@@ -619,19 +690,35 @@ export function useFinanceStore() {
 
   const salvarCartao = useCallback(
     async (cartao: CreditCard) => {
-      let listaAtualizada: CreditCard[] = [];
-      setCartoes((prev) => {
-        const existe = prev.some((c) => c.id === cartao.id);
-        const ehPrimeiro = prev.length === 0;
-        const item = ehPrimeiro ? { ...cartao, favorito: true } : cartao;
-        listaAtualizada = existe
-          ? prev.map((c) => (c.id === item.id ? item : c))
-          : [...prev, item];
-        return listaAtualizada;
-      });
+      const normalizado = normalizarCartao(cartao);
+      const existe = cartoes.some((c) => c.id === normalizado.id);
+      const ehPrimeiro = cartoes.length === 0;
+      const item = ehPrimeiro ? { ...normalizado, favorito: true } : normalizado;
+      const listaAtualizada = existe
+        ? cartoes.map((c) => (c.id === item.id ? item : c))
+        : [...cartoes, item];
+      setCartoes(listaAtualizada);
       await persistirConfig({ cartoes: listaAtualizada });
     },
-    [persistirConfig]
+    [cartoes, persistirConfig]
+  );
+
+  const salvarTotalFatura = useCallback(
+    async (total: FaturaCartaoTotal) => {
+      const listaAtualizada = upsertFaturaTotal(faturasTotais, total);
+      setFaturasTotais(listaAtualizada);
+      await persistirConfig({ faturasTotais: listaAtualizada });
+    },
+    [faturasTotais, persistirConfig]
+  );
+
+  const excluirTotalFatura = useCallback(
+    async (cartaoId: string, cicloFim: string) => {
+      const listaAtualizada = removerFaturaTotal(faturasTotais, cartaoId, cicloFim);
+      setFaturasTotais(listaAtualizada);
+      await persistirConfig({ faturasTotais: listaAtualizada });
+    },
+    [faturasTotais, persistirConfig]
   );
 
   const definirCartaoFavorito = useCallback(
@@ -754,6 +841,7 @@ export function useFinanceStore() {
     orcamentos,
     cartoes,
     metas,
+    faturasTotais,
 
     // Resumos
     resumoMes,
@@ -763,6 +851,10 @@ export function useFinanceStore() {
 
     // Ações
     salvarTransacao,
+    salvarCompraCredito,
+    editarParcelasPorEscopo,
+    excluirParcelasPorEscopo,
+    converterPagamentoFaturaParaTransferencia,
     excluirTransacao,
     excluirTransacoesLote,
     alterarTransacoesLote,
@@ -781,6 +873,8 @@ export function useFinanceStore() {
     salvarCartao,
     definirCartaoFavorito,
     excluirCartao,
+    salvarTotalFatura,
+    excluirTotalFatura,
     salvarMetaIndividual,
     aportarMetaIndividual,
     excluirMetaIndividual,

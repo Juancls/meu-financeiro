@@ -14,8 +14,10 @@ import {
   formatarMoeda,
   formatarDataCurta,
   extrairCartaoDaTransacao,
+  extrairGrupoCompraDaTransacao,
   obterTagsVisiveis,
 } from '../types';
+import type { EscopoParcela } from '../lib/creditPurchases';
 import { CategoryIcon, Pill } from './ui/Primitives';
 
 interface CardTransacaoProps {
@@ -23,6 +25,7 @@ interface CardTransacaoProps {
   pessoa1: string;
   onEditar: (transacao: Transaction) => void;
   onExcluir: (id: string) => void;
+  onExcluirPorEscopo?: (transacao: Transaction, escopo: EscopoParcela) => void;
   modoSelecao?: boolean;
   selecionado?: boolean;
   onAlternarSelecao?: (id: string) => void;
@@ -33,6 +36,7 @@ export function CardTransacao({
   pessoa1,
   onEditar,
   onExcluir,
+  onExcluirPorEscopo,
   modoSelecao = false,
   selecionado = false,
   onAlternarSelecao,
@@ -51,6 +55,7 @@ export function CardTransacao({
   const isTransferencia = transacao.tipo === 'transferencia_interna';
 
   const cartaoNome = extrairCartaoDaTransacao(transacao.tags);
+  const temGrupoCompra = Boolean(extrairGrupoCompraDaTransacao(transacao.tags) && onExcluirPorEscopo);
   const tagsVisiveis = obterTagsVisiveis(transacao.tags);
   const ehPessoa1 = transacao.responsavel === pessoa1;
 
@@ -191,13 +196,51 @@ export function CardTransacao({
                 <Pencil size={13} />
               </button>
               {confirmandoExclusao ? (
-                <button
-                  type="button"
-                  onClick={() => onExcluir(transacao.id)}
-                  className="text-[10px] font-bold bg-accent-soft px-2 py-0.5 rounded-lg cursor-pointer"
-                >
-                  Apagar?
-                </button>
+                temGrupoCompra ? (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmandoExclusao(false);
+                        onExcluirPorEscopo?.(transacao, 'unica');
+                      }}
+                      className="text-[10px] font-bold bg-surface text-ink px-1.5 py-0.5 rounded-md cursor-pointer"
+                      title="Excluir apenas esta parcela"
+                    >
+                      Só esta
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmandoExclusao(false);
+                        onExcluirPorEscopo?.(transacao, 'seguintes');
+                      }}
+                      className="text-[10px] font-bold bg-amber-soft px-1.5 py-0.5 rounded-md cursor-pointer"
+                      title="Excluir esta e as seguintes"
+                    >
+                      +Seguintes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmandoExclusao(false);
+                        onExcluirPorEscopo?.(transacao, 'todas');
+                      }}
+                      className="text-[10px] font-bold bg-accent-soft px-1.5 py-0.5 rounded-md cursor-pointer"
+                      title="Excluir todas as parcelas da compra"
+                    >
+                      Todas
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onExcluir(transacao.id)}
+                    className="text-[10px] font-bold bg-accent-soft px-2 py-0.5 rounded-lg cursor-pointer"
+                  >
+                    Apagar?
+                  </button>
+                )
               ) : (
                 <button
                   type="button"

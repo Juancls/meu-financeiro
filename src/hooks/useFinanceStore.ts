@@ -29,6 +29,11 @@ import {
   excluirSaldoFimMesNuvem,
   inscreverRealtime,
 } from '../lib/supabaseService';
+import {
+  type PlanoSalvamentoSaldo,
+  aplicarPlanoSaldo,
+  removerSaldo,
+} from '../lib/saldosFechamento';
 
 const STORAGE_PREFIX = '@financas:casal';
 const STORAGE_SALDOS_KEY = 'financas_saldos_fim_mes_v2_casal';
@@ -520,8 +525,18 @@ export function useFinanceStore() {
   );
 
   const removerSaldoFimMes = useCallback(async (id: string) => {
-    setSaldosFimMes((prev) => prev.filter((s) => s.id !== id));
+    setSaldosFimMes((prev) => removerSaldo(prev, id));
     await excluirSaldoFimMesNuvem(id);
+  }, []);
+
+  // Saldo de fechamento lançado manualmente (plano já validado em saldosFechamento.ts)
+  const salvarSaldoFimMesManual = useCallback(async (plano: PlanoSalvamentoSaldo) => {
+    setSaldosFimMes((prev) => aplicarPlanoSaldo(prev, plano));
+    for (const id of plano.removerIds) {
+      await excluirSaldoFimMesNuvem(id);
+    }
+    // `origem` não é enviado: salvarSaldosFimMesNuvem só envia as colunas existentes
+    await salvarSaldosFimMesNuvem([plano.salvar]);
   }, []);
 
   // --- ENXOVAL ---
@@ -754,6 +769,7 @@ export function useFinanceStore() {
     repetirContasFixas,
     importarExtrato,
     removerSaldoFimMes,
+    salvarSaldoFimMesManual,
     salvarItemEnxoval,
     alternarCompradoEnxoval,
     excluirItemEnxoval,

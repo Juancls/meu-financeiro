@@ -31,6 +31,7 @@ interface ExtratoViewProps {
   orcamentos: CategoryBudget[];
   observacoesMes: ObservacaoMes[];
   saldosFimMesAtual: SaldoFinalBancoMes[];
+  todosSaldosFimMes: SaldoFinalBancoMes[];
   onEditarTransacao: (t: Transaction) => void;
   onExcluirTransacao: (id: string) => void;
   onExcluirLote: (ids: string[]) => Promise<void>;
@@ -57,6 +58,7 @@ export function ExtratoView({
   orcamentos,
   observacoesMes,
   saldosFimMesAtual,
+  todosSaldosFimMes,
   onEditarTransacao,
   onExcluirTransacao,
   onExcluirLote,
@@ -184,6 +186,7 @@ export function ExtratoView({
                 pessoa2={pessoa2}
                 transacoesExistentes={todasTransacoes}
                 saldosMesAtual={saldosFimMesAtual}
+                todosSaldos={todosSaldosFimMes}
                 onImportar={onImportarExtrato}
                 onRemoverSaldoFimMes={onRemoverSaldoFimMes}
               />

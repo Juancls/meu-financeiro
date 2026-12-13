@@ -33,6 +33,8 @@ import { TelaLogin } from './components/TelaLogin';
 import { ModalTransacao } from './components/ModalTransacao';
 import { ModalConfig } from './components/ModalConfig';
 import { ModalCartoes } from './components/ModalCartoes';
+import { ModalSaldosFechamento } from './components/ModalSaldosFechamento';
+import { DB_CONTA_ID } from './lib/supabaseService';
 import { SegmentedPill } from './components/ui/Primitives';
 import { HomeView } from './views/HomeView';
 import { ExtratoView } from './views/ExtratoView';
@@ -54,6 +56,7 @@ export default function App() {
   const [transacaoEditando, setTransacaoEditando] = useState<Transaction | null>(null);
   const [modalConfigAberto, setModalConfigAberto] = useState(false);
   const [modalCartoesAberto, setModalCartoesAberto] = useState(false);
+  const [modalSaldosAberto, setModalSaldosAberto] = useState(false);
 
   if (!store.autenticado) {
     return (
@@ -409,6 +412,7 @@ export default function App() {
               itensEnxoval={store.itensEnxoval}
               qtdObsDoMes={qtdObsDoMes}
               saldosFimMesAtual={store.saldosFimMesAtual}
+              todosSaldosFimMes={store.saldosFimMes}
               contasFixasPendentes={store.contasFixasMesAnteriorPendentes}
               onRepetirContasFixas={store.repetirContasFixas}
               onEditarTransacao={abrirEditarLancamento}
@@ -432,6 +436,7 @@ export default function App() {
                 setMetasSub('enxoval');
               }}
               onAbrirCartoes={() => setModalCartoesAberto(true)}
+              onAbrirSaldos={() => setModalSaldosAberto(true)}
             />
           )}
 
@@ -448,6 +453,7 @@ export default function App() {
               orcamentos={store.orcamentos}
               observacoesMes={store.observacoesMes}
               saldosFimMesAtual={store.saldosFimMesAtual}
+              todosSaldosFimMes={store.saldosFimMes}
               onEditarTransacao={abrirEditarLancamento}
               onExcluirTransacao={store.excluirTransacao}
               onExcluirLote={store.excluirTransacoesLote}
@@ -602,6 +608,7 @@ export default function App() {
           tema={store.tema}
           onAlternarTema={store.alternarTema}
           onAbrirCartoes={() => setModalCartoesAberto(true)}
+          onAbrirSaldos={() => setModalSaldosAberto(true)}
           onSair={store.sair}
           onSalvar={store.salvarConfigPerfil}
         />
@@ -616,6 +623,19 @@ export default function App() {
           onSalvarCartao={store.salvarCartao}
           onDefinirFavorito={store.definirCartaoFavorito}
           onExcluirCartao={store.excluirCartao}
+        />
+
+        <ModalSaldosFechamento
+          aberto={modalSaldosAberto}
+          onFechar={() => setModalSaldosAberto(false)}
+          contaId={DB_CONTA_ID}
+          mesInicial={store.mesSelecionado}
+          pessoa1={store.pessoa1}
+          pessoa2={store.pessoa2}
+          responsavelPadrao={store.filtroPessoaGlobal}
+          saldos={store.saldosFimMes}
+          onSalvar={store.salvarSaldoFimMesManual}
+          onExcluir={store.removerSaldoFimMes}
         />
       </div>
     </div>

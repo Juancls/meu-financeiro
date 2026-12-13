@@ -30,6 +30,11 @@ import {
   cruzarTransferenciasEMarcarDuplicatas,
 } from '../lib/statementParser';
 import { extrairLinhasEstruturadasPDF } from '../lib/pdfBrowserExtractor';
+import {
+  type DecisaoConflitoSaldo,
+  encontrarSaldoExistente,
+  resolverSaldosImportados,
+} from '../lib/saldosFechamento';
 import { SegmentedPill, Pill } from './ui/Primitives';
 
 interface ImportadorExtratoBancarioProps {
@@ -38,6 +43,7 @@ interface ImportadorExtratoBancarioProps {
   pessoa2: string;
   transacoesExistentes: Transaction[];
   saldosMesAtual: SaldoFinalBancoMes[];
+  todosSaldos: SaldoFinalBancoMes[];
   onImportar: (
     novosLancamentos: Transaction[],
     novosSaldosFimMes: SaldoFinalBancoMes[]
@@ -52,6 +58,7 @@ export function ImportadorExtratoBancario({
   pessoa2,
   transacoesExistentes,
   saldosMesAtual,
+  todosSaldos,
   onImportar,
   onRemoverSaldoFimMes,
   triggerCompacto = false,
@@ -66,6 +73,7 @@ export function ImportadorExtratoBancario({
   const [textoColado, setTextoColado] = useState('');
   const [itensPreview, setItensPreview] = useState<ItemPreview[]>([]);
   const [saldosDetectadosPreview, setSaldosDetectadosPreview] = useState<SaldoFinalBancoMes[]>([]);
+  const [decisoesSaldo, setDecisoesSaldo] = useState<Record<string, DecisaoConflitoSaldo>>({});
   const [ignoradosOutroMes, setIgnoradosOutroMes] = useState(0);
   const [saldosDiariosIgnorados, setSaldosDiariosIgnorados] = useState(0);
   const [avisoMesAuto, setAvisoMesAuto] = useState<string | null>(null);
@@ -76,6 +84,7 @@ export function ImportadorExtratoBancario({
     setMesAlvo(mesSelecionado);
     setResponsavelPadrao(pessoa1);
     setAvisoMesAuto(null);
+    setDecisoesSaldo({});
     setModalAberto(true);
   };
 
@@ -279,11 +288,18 @@ export function ImportadorExtratoBancario({
       pendenteSync: false,
     }));
 
-    await onImportar(transacoesFinais, saldosDetectadosPreview);
+    const saldosFinais = resolverSaldosImportados(
+      saldosDetectadosPreview,
+      todosSaldos,
+      decisoesSaldo
+    );
+
+    await onImportar(transacoesFinais, saldosFinais);
 
     setSalvando(false);
     setItensPreview([]);
     setSaldosDetectadosPreview([]);
+    setDecisoesSaldo({});
     setIgnoradosOutroMes(0);
     setSaldosDiariosIgnorados(0);
     setAvisoMesAuto(null);
@@ -492,34 +508,82 @@ export function ImportadorExtratoBancario({
                     Saldo final do último dia do mês (salvo separado — NÃO soma em receitas nem despesas)
                   </span>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {saldosDetectadosPreview.map((s) => (
-                      <div
-                        key={s.id}
-                        className="bg-card border border-subtle rounded-xl px-3 py-2 flex items-center justify-between gap-2 text-ink"
-                      >
-                        <div>
-                          <p className="text-xs font-bold">
-                            {s.banco}{' '}
-                            <span className="text-muted font-normal">({s.responsavel})</span>
-                          </p>
-                          <p className="text-[10.5px] text-muted">
-                            Fechamento em {s.dataUltimoDia.split('-').reverse().join('/')}
-                          </p>
+                    {saldosDetectadosPreview.map((s) => {
+                      const existente = encontrarSaldoExistente(
+                        todosSaldos,
+                        s.mes,
+                        s.banco,
+                        s.responsavel
+                      );
+                      const decisao = decisoesSaldo[s.id] ?? 'manter';
+                      const vaiManterExistente = Boolean(existente && decisao === 'manter');
+
+                      return (
+                        <div
+                          key={s.id}
+                          className="bg-card border border-subtle rounded-xl px-3 py-2 space-y-2 text-ink"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div>
+                              <p className="text-xs font-bold">
+                                {s.banco}{' '}
+                                <span className="text-muted font-normal">({s.responsavel})</span>
+                              </p>
+                              <p className="text-[10.5px] text-muted">
+                                Fechamento em {s.dataUltimoDia.split('-').reverse().join('/')}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1">
+                              <span className="text-xs text-muted">R$</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                disabled={vaiManterExistente}
+                                value={s.saldoFinal}
+                                onChange={(e) =>
+                                  atualizarSaldoPreview(s.id, parseFloat(e.target.value) || 0)
+                                }
+                                className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums disabled:opacity-50"
+                              />
+                            </div>
+                          </div>
+
+                          {existente && (
+                            <div className="bg-amber-soft rounded-lg px-2.5 py-2 space-y-1.5">
+                              <p className="text-[11px] font-semibold">
+                                Já existe saldo{' '}
+                                {existente.origem === 'importacao' ? 'importado' : 'manual'} de{' '}
+                                {formatarMoeda(existente.saldoFinal)}
+                              </p>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDecisoesSaldo((prev) => ({ ...prev, [s.id]: 'manter' }))
+                                  }
+                                  className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                                    decisao === 'manter' ? 'bg-ink' : 'bg-card text-muted'
+                                  }`}
+                                >
+                                  Manter existente
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setDecisoesSaldo((prev) => ({ ...prev, [s.id]: 'substituir' }))
+                                  }
+                                  className={`flex-1 py-1 px-2 rounded-lg text-[10.5px] font-semibold cursor-pointer ${
+                                    decisao === 'substituir' ? 'bg-ink' : 'bg-card text-muted'
+                                  }`}
+                                >
+                                  Substituir
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                        <div className="flex items-center gap-1">
-                          <span className="text-xs text-muted">R$</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            value={s.saldoFinal}
-                            onChange={(e) =>
-                              atualizarSaldoPreview(s.id, parseFloat(e.target.value) || 0)
-                            }
-                            className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
-                          />
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -581,6 +645,7 @@ export function ImportadorExtratoBancario({
                         onClick={() => {
                           setItensPreview([]);
                           setSaldosDetectadosPreview([]);
+                          setDecisoesSaldo({});
                           setIgnoradosOutroMes(0);
                           setSaldosDiariosIgnorados(0);
                         }}

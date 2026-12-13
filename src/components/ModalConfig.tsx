@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, KeyRound, CreditCard as CreditCardIcon, Sun, Moon, LogOut } from 'lucide-react';
+import { X, KeyRound, CreditCard as CreditCardIcon, Sun, Moon, LogOut, Landmark } from 'lucide-react';
 
 interface ModalConfigProps {
   aberto: boolean;
@@ -9,6 +9,7 @@ interface ModalConfigProps {
   tema: 'escuro' | 'claro';
   onAlternarTema: () => void;
   onAbrirCartoes: () => void;
+  onAbrirSaldos: () => void;
   onSair: () => void;
   onSalvar: (novoP1: string, novoP2: string, novaSenha?: string) => Promise<void>;
 }
@@ -21,6 +22,7 @@ export function ModalConfig({
   tema,
   onAlternarTema,
   onAbrirCartoes,
+  onAbrirSaldos,
   onSair,
   onSalvar,
 }: ModalConfigProps) {
@@ -119,6 +121,20 @@ export function ModalConfig({
           >
             <span className="flex items-center gap-2">
               <CreditCardIcon size={15} /> Gerenciar cartões de crédito
+            </span>
+            <span className="text-muted">›</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onFechar();
+              onAbrirSaldos();
+            }}
+            className="pressable w-full bg-surface hover:opacity-85 text-ink font-semibold py-2.5 px-3.5 rounded-xl text-xs flex items-center justify-between cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Landmark size={15} /> Saldos de fechamento do mês
             </span>
             <span className="text-muted">›</span>
           </button>

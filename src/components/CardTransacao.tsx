@@ -14,7 +14,7 @@ import {
   formatarMoeda,
   formatarDataCurta,
   extrairCartaoDaTransacao,
-  extrairGrupoCompraDaTransacao,
+  obterGrupoCompraId,
   obterTagsVisiveis,
 } from '../types';
 import type { EscopoParcela } from '../lib/creditPurchases';
@@ -55,7 +55,7 @@ export function CardTransacao({
   const isTransferencia = transacao.tipo === 'transferencia_interna';
 
   const cartaoNome = extrairCartaoDaTransacao(transacao.tags);
-  const temGrupoCompra = Boolean(extrairGrupoCompraDaTransacao(transacao.tags) && onExcluirPorEscopo);
+  const temGrupoCompra = Boolean(obterGrupoCompraId(transacao) && onExcluirPorEscopo);
   const tagsVisiveis = obterTagsVisiveis(transacao.tags);
   const ehPessoa1 = transacao.responsavel === pessoa1;
 

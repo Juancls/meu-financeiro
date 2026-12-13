@@ -159,6 +159,7 @@ export async function parseStatementFile(
 export * from './types';
 export * from './toTransactions';
 export * from './cardReconciliation';
+export * from './importHash';
 export { parseBRLToCents, parseUSToCents, formatCents } from './shared/money';
 export { parseDateBR, isValidISODate } from './shared/dates';
 export { validateStatement } from './shared/validate';

@@ -325,4 +325,31 @@ describe('Cenários A–G da Fase 6', () => {
     expect(rec.acaoPreSelecionada).toBeNull();
     expect(rec.mensagem).toContain('Lançado a mais que o pago');
   });
+
+  it('grava cartaoId e cicloFatura no pagamento construído e detecta associação direta sem recalcular', () => {
+    const compras = [criarCompra('500,00', '2026-10-20')];
+    const entry: RawEntry = {
+      date: '2026-11-17',
+      rawDescription: 'PAGAMENTO DE FATURA - FATURA PAGA ITAÚ CLICK M',
+      amountCents: -50000,
+      source: { page: 1, line: 10 },
+    };
+
+    const [rec] = reconcileInvoicePayments({
+      entries: [entry],
+      cartoes: [CARTAO_ITAU],
+      transacoesExistentes: compras,
+    });
+
+    const [tx] = buildTransactionsForInvoiceAction(rec, 'internal_transfer_complete_later', {
+      responsavelFallback: 'Juan',
+      importHash: 'hash-fatura-1',
+    });
+
+    expect(tx.cartaoId).toBe(CARTAO_ITAU.id);
+    expect(tx.cicloFatura).toBe('2026-11-10');
+    expect(tx.descricaoOriginal).toBe(entry.rawDescription);
+    expect(tx.origem).toBe('importacao_extrato');
+    expect(tx.importHash).toBe('hash-fatura-1');
+  });
 });

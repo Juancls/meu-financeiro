@@ -9,6 +9,7 @@ import {
   aplicarCartaoNasTags,
 } from '../../types';
 import { toReais } from '../money';
+import { computeImportHashesForEntries } from './importHash';
 import type { ParsedStatement, RawEntry } from './types';
 
 export interface EntryClassification {
@@ -54,6 +55,9 @@ export function toTransactions(
   const metodoFallback: PaymentMethod =
     opts.metodoPagamento ??
     (parsed.kind === 'card_statement' ? 'Cartão de Crédito' : 'Pix/Débito');
+  const hashes = computeImportHashesForEntries(parsed.entries);
+  const origem =
+    parsed.kind === 'card_statement' ? 'importacao_fatura' : 'importacao_extrato';
 
   return parsed.entries.map((entry, index) => {
     const classif = opts.classify?.(entry, parsed);
@@ -83,7 +87,12 @@ export function toTransactions(
       categoria,
       tags,
       metodoPagamento,
-      ...(parcelaInfo ? { parcelaInfo } : {}),
+      ...(parcelaInfo && inst
+        ? { parcelaInfo, parcelaNumero: inst.current, parcelaTotal: inst.total }
+        : {}),
+      descricaoOriginal: entry.rawDescription,
+      origem,
+      importHash: hashes[index],
       responsavel,
       pendenteSync: false,
     };

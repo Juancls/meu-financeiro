@@ -123,5 +123,5 @@ export class LocalStorageRulesRepository implements RulesRepository {
   }
 }
 
-/** Instância padrão compartilhada entre Fase 5 (compras no crédito) e Fase 8 (importação). */
-export const defaultRulesRepository = new LocalStorageRulesRepository();
+/** Instância local padrão (sem rede). Para sync com Supabase no navegador, veja `index.ts`. */
+export const localRulesRepository = new LocalStorageRulesRepository();

@@ -1,9 +1,17 @@
+import { sumCents, toCents, toReais } from './lib/money';
+
 export type TransactionType =
   | 'despesa'
   | 'receita'
   | 'poupanca'
   | 'resgate_poupanca'
   | 'transferencia_interna';
+
+export type TransactionOrigin =
+  | 'manual'
+  | 'importacao_extrato'
+  | 'importacao_fatura'
+  | 'sistema';
 
 export type PaymentMethod = 'Pix/Débito' | 'Cartão de Crédito' | 'Dinheiro';
 
@@ -26,6 +34,17 @@ export interface Transaction {
   parcelaInfo?: string;
   responsavel: string;
   pendenteSync?: boolean;
+  /** Colunas do schema migrado (`migracao-banco-v1.sql`) — opcionais para compatibilidade com dados antigos. */
+  descricaoOriginal?: string;
+  origem?: TransactionOrigin;
+  cartaoId?: string;
+  grupoCompraId?: string;
+  parcelaNumero?: number;
+  parcelaTotal?: number;
+  /** Data de fechamento do ciclo da fatura (`YYYY-MM-DD`). */
+  cicloFatura?: string;
+  /** Hash único por `conta_id` para deduplicação de importação. */
+  importHash?: string;
 }
 
 export interface CreditCard {
@@ -37,6 +56,7 @@ export interface CreditCard {
   limite: number;
   favorito?: boolean;
   responsavel?: string;
+  ativo?: boolean;
 }
 
 export interface FaturaCartaoTotal {
@@ -94,11 +114,7 @@ export interface SaldoFinalBancoMes {
   dataUltimoDia: string; // YYYY-MM-DD
   saldoFinal: number;
   responsavel: string;
-  /**
-   * Origem do saldo. Opcional e informativo: a tabela `saldos_fim_mes` não tem
-   * coluna para isso, então NÃO é enviado ao Supabase (só fica no cache local).
-   * Nenhuma regra de negócio depende deste campo.
-   */
+  /** Origem do saldo (`manual` ao digitar, `importacao` ao importar extrato). */
   origem?: 'manual' | 'importacao';
 }
 
@@ -249,6 +265,17 @@ export const aplicarGrupoCompraNasTags = (tags: string[], grupoId?: string | nul
   return semGrupo;
 };
 
+/**
+ * Obtém o identificador de grupo de compra parcelada preferindo a coluna `grupoCompraId`
+ * e fazendo fallback para a tag legada `#compra:<id>`.
+ */
+export const obterGrupoCompraId = (
+  t: Pick<Transaction, 'grupoCompraId' | 'tags'>
+): string | null => {
+  if (t.grupoCompraId && t.grupoCompraId.trim()) return t.grupoCompraId.trim();
+  return extrairGrupoCompraDaTransacao(t.tags);
+};
+
 // --- CICLO DE CARTÃO DE CRÉDITO ---
 export interface CardCycleInfo {
   inicioISO: string;
@@ -291,16 +318,20 @@ export const calcularCicloCartao = (
   const diasRestantes = Math.max(0, Math.round((fimMidnight - hojeMidnight) / (1000 * 60 * 60 * 24)));
 
   const nomeNorm = normalizarTextoBusca(card.nome);
-  const gastoCiclo = transacoes
-    .filter((t) => {
-      if (t.tipo !== 'despesa' || t.metodoPagamento !== 'Cartão de Crédito') return false;
-      if (t.data < inicioISO || t.data > fimISO) return false;
-      const cartaoTag = extrairCartaoDaTransacao(t.tags);
-      if (cartaoTag) return normalizarTextoBusca(cartaoTag) === nomeNorm;
-      // Se só houver 1 cartão favorito e a despesa não tiver tag de cartão, não força match falso
-      return false;
-    })
-    .reduce((acc, t) => acc + t.valor, 0);
+  const gastoCiclo = toReais(
+    sumCents(
+      transacoes
+        .filter((t) => {
+          if (t.tipo !== 'despesa' || t.metodoPagamento !== 'Cartão de Crédito') return false;
+          if (t.data < inicioISO || t.data > fimISO) return false;
+          if (t.cartaoId) return t.cartaoId === card.id;
+          const cartaoTag = extrairCartaoDaTransacao(t.tags);
+          if (cartaoTag) return normalizarTextoBusca(cartaoTag) === nomeNorm;
+          return false;
+        })
+        .map((t) => toCents(t.valor))
+    )
+  );
 
   return { inicioISO, fimISO, diasRestantes, gastoCiclo };
 };

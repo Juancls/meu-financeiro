@@ -32,6 +32,7 @@ import {
   buildTransactionsForInvoiceAction,
   reconcileInvoicePayments,
 } from './cardReconciliation';
+import { computeImportHashesForEntries } from './importHash';
 import type { BankId, DocumentKind, ParsedStatement, ParseIssue, RawEntry } from './types';
 
 export interface ReviewStatementSummary {
@@ -70,9 +71,13 @@ export interface ReviewItem {
   source: SuggestionSource;
   reason: string;
   parcelaInfo?: string;
+  parcelaNumero?: number;
+  parcelaTotal?: number;
   responsavel: string;
   metodoPagamento: PaymentMethod;
   origemArquivo: string;
+  documentKind: DocumentKind;
+  importHash: string;
   jaImportado: boolean;
   revisado: boolean;
   /** Issues diretamente associadas a esta linha (ex.: BALANCE_MISMATCH). */
@@ -84,6 +89,7 @@ export interface ReviewInvoicePayment {
   statementId: string;
   origemArquivo: string;
   responsavelPadrao: string;
+  importHash: string;
   reconciliation: InvoicePaymentReconciliation;
   /** Ação selecionada pelo usuário (`null` quando cobertura parcial/ambígua/aviso exige escolha). */
   selectedAction: InvoicePaymentActionId | null;
@@ -210,8 +216,15 @@ function buildClosingBalanceIfMonthCovered(
 function isDuplicateOfExisting(
   entry: RawEntry,
   displayLocal: string,
+  importHash: string,
   transacoesExistentes: readonly Transaction[]
 ): boolean {
+  // 1. Deduplicação exata por `import_hash` (Adendo Fase 8)
+  if (importHash && transacoesExistentes.some((t) => t.importHash === importHash)) {
+    return true;
+  }
+
+  // 2. Fallback para lançamentos legados sem `import_hash`
   const absCents = Math.abs(entry.amountCents);
   const normRaw = normalizarTextoBusca(entry.rawDescription);
   const normDisp = normalizarTextoBusca(displayLocal);
@@ -248,6 +261,9 @@ export function buildReviewFromParsedStatement(
   const mesDetectado = detectMostFrequentMonth(parsed);
 
   const sameHolderSignatures = buildSameHolderSignatures(parsed.holderName, responsavel);
+
+  // Calcula `import_hash` sobre o arquivo inteiro para manter a contagem de ocorrências determinística
+  const hashesPorOrigIdx = computeImportHashesForEntries(parsed.entries);
 
   // Filtra pelo mês alvo (mantendo o índice original `entryIndex` para mapear `issues`)
   const filteredEntriesWithOrigIdx: Array<{ entry: RawEntry; origIdx: number }> = [];
@@ -288,16 +304,19 @@ export function buildReviewFromParsedStatement(
   const invoicePayments: ReviewInvoicePayment[] = [];
 
   filteredEntriesWithOrigIdx.forEach(({ entry, origIdx }, filteredIdx) => {
+    const importHash = hashesPorOrigIdx[origIdx];
     const invoiceRec = invoiceRecByFilteredIdx.get(filteredIdx);
     if (invoiceRec) {
+      const jaExistePorHash = ctx.transacoesExistentes.some((t) => t.importHash === importHash);
       invoicePayments.push({
         idTemp: `${ctx.statementId}-inv-${origIdx}`,
         statementId: ctx.statementId,
         origemArquivo: bankLabel,
         responsavelPadrao: responsavel,
+        importHash,
         reconciliation: invoiceRec,
         selectedAction: invoiceRec.acaoPreSelecionada,
-        ignored: false,
+        ignored: jaExistePorHash,
         selectedCardId: invoiceRec.matched?.card.id ?? null,
       });
       return;
@@ -334,7 +353,7 @@ export function buildReviewFromParsedStatement(
     }
 
     const local = norm.display || entry.rawDescription.trim() || 'Lançamento Bancário';
-    const jaImportado = isDuplicateOfExisting(entry, local, ctx.transacoesExistentes);
+    const jaImportado = isDuplicateOfExisting(entry, local, importHash, ctx.transacoesExistentes);
 
     items.push({
       idTemp: `${ctx.statementId}-row-${origIdx}`,
@@ -353,10 +372,14 @@ export function buildReviewFromParsedStatement(
       confidence,
       source,
       reason,
-      ...(parcelaInfo ? { parcelaInfo } : {}),
+      ...(parcelaInfo && inst
+        ? { parcelaInfo, parcelaNumero: inst.current, parcelaTotal: inst.total }
+        : {}),
       responsavel,
       metodoPagamento: parsed.kind === 'card_statement' ? 'Cartão de Crédito' : 'Pix/Débito',
       origemArquivo: bankLabel,
+      documentKind: parsed.kind,
+      importHash,
       jaImportado,
       revisado: false,
       rowIssues: issuesByOrigIdx.get(origIdx) ?? [],
@@ -516,6 +539,11 @@ export function finalizeReviewForImport(
           : [`#${item.origemArquivo}`],
       metodoPagamento: item.metodoPagamento,
       ...(item.parcelaInfo ? { parcelaInfo: item.parcelaInfo } : {}),
+      ...(item.parcelaNumero !== undefined ? { parcelaNumero: item.parcelaNumero } : {}),
+      ...(item.parcelaTotal !== undefined ? { parcelaTotal: item.parcelaTotal } : {}),
+      descricaoOriginal: item.rawDescription,
+      origem: item.documentKind === 'card_statement' ? 'importacao_fatura' : 'importacao_extrato',
+      importHash: item.importHash,
       responsavel: item.responsavel,
       pendenteSync: false,
     });
@@ -537,6 +565,7 @@ export function finalizeReviewForImport(
     const txns = buildTransactionsForInvoiceAction(inv.reconciliation, inv.selectedAction, {
       responsavelFallback: inv.responsavelPadrao,
       origemTag: `#${inv.origemArquivo}`,
+      importHash: inv.importHash,
     });
     transactions.push(...txns);
   }

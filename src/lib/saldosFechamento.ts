@@ -5,6 +5,7 @@
  * pessoa ignora maiúsculas, acentos e espaços nas pontas.
  */
 import { type SaldoFinalBancoMes, normalizarTextoBusca } from '../types';
+import { sumReais } from './money';
 
 export type ResultadoValidacao<T> = { ok: true; valor: T } | { ok: false; erro: string };
 
@@ -96,7 +97,7 @@ export function chaveSaldo(mes: string, banco: string, responsavel: string): str
   return `${mes}|${normalizarTextoBusca(banco)}|${normalizarTextoBusca(responsavel)}`;
 }
 
-/** Mesmo formato de id que o importador já usa (`statementParser.resolverSaldoUltimoDiaMes`). */
+/** Formato determinístico de id por `(mes, banco, responsavel)` para garantir unicidade. */
 export function gerarIdSaldo(
   contaId: string,
   mes: string,
@@ -268,6 +269,5 @@ export function resolverSaldosImportados(
 }
 
 export function somarSaldos(saldos: SaldoFinalBancoMes[]): number {
-  const centavos = saldos.reduce((acc, s) => acc + Math.round(s.saldoFinal * 100), 0);
-  return centavos / 100;
+  return sumReais(saldos.map((s) => s.saldoFinal));
 }

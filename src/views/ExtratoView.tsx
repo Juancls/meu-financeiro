@@ -1,6 +1,7 @@
 import { useState, useMemo } from 'react';
 import { Search, CheckSquare, Trash2, X, List, CreditCard as CreditCardIcon } from 'lucide-react';
 import type { EscopoParcela } from '../lib/creditPurchases';
+import { toCents, toReais } from '../lib/money';
 import {
   type Transaction,
   type TransactionType,
@@ -114,7 +115,7 @@ export function ExtratoView({
       if (filtroTipo !== 'todos' && t.tipo !== filtroTipo) return false;
       if (filtroCategoria !== 'todas' && t.categoria !== filtroCategoria) return false;
       if (filtroMetodo !== 'todos' && t.metodoPagamento !== filtroMetodo) return false;
-      if (minValor !== null && t.valor <= minValor) return false;
+      if (minValor !== null && toCents(t.valor) <= toCents(minValor)) return false;
 
       if (palavras.length > 0) {
         const cartao = extrairCartaoDaTransacao(t.tags) || '';
@@ -126,15 +127,20 @@ export function ExtratoView({
   }, [transacoesDoMes, filtroTipo, filtroCategoria, filtroMetodo, busca]);
 
   const resumoFiltrado = useMemo(() => {
-    let entradas = 0;
-    let gastos = 0;
-    let poupanca = 0;
+    let entradasCents = 0;
+    let gastosCents = 0;
+    let poupancaCents = 0;
     transacoesFiltradas.forEach((t) => {
-      if (t.tipo === 'receita') entradas += t.valor;
-      if (t.tipo === 'despesa') gastos += t.valor;
-      if (t.tipo === 'poupanca') poupanca += t.valor;
+      const c = toCents(t.valor);
+      if (t.tipo === 'receita') entradasCents += c;
+      if (t.tipo === 'despesa') gastosCents += c;
+      if (t.tipo === 'poupanca') poupancaCents += c;
     });
-    return { entradas, gastos, saldo: entradas - gastos - poupanca };
+    return {
+      entradas: toReais(entradasCents),
+      gastos: toReais(gastosCents),
+      saldo: toReais(entradasCents - gastosCents - poupancaCents),
+    };
   }, [transacoesFiltradas]);
 
   const alternarSelecao = (id: string) => {

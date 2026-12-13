@@ -1,12 +1,12 @@
 /**
- * Script de diagnóstico do parser atual de extratos (Fase 0).
+ * Script de diagnóstico do leitor de extratos (`src/lib/statements/`).
  *
  * Uso:
  *   node scripts/diagnostico.ts
  *   npx tsx scripts/diagnostico.ts
  *
- * Lê todos os arquivos suportados em `fixtures/` usando o mesmo pipeline do app
- * (`pdfjs-dist/legacy` + `agruparTokensEmLinhas` + parsers de `src/lib/statementParser.ts`),
+ * Lê todos os arquivos suportados em `fixtures/` usando o pipeline atual
+ * (`pdfjs-dist/legacy` + `groupDocumentPages` + `src/lib/statements/`),
  * mascarando dados sensíveis (nomes, CPFs, CNPJs, agência/conta, final de cartão).
  */
 
@@ -15,31 +15,35 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import type {
-  ItemPreview,
   ParseContext,
+  ParsedStatement,
   PdfRow,
-  StatementParseOutput,
-} from '../src/lib/statementParser.ts';
+  SourceFormat,
+} from '../src/lib/statements/types.ts';
+import type { RawPdfTextItem } from '../src/lib/statements/pdf/groupLines.ts';
 
-interface StatementParserModule {
-  agruparTokensEmLinhas: (
-    page: number,
-    rawItems: Array<{ str?: string; transform?: number[]; width?: number }>
-  ) => PdfRow[];
-  parseStructuredPdfRows: (rows: PdfRow[], ctx: ParseContext) => StatementParseOutput;
-  parsePlainTextStatement: (texto: string, ctx: ParseContext) => StatementParseOutput;
-  parseOfxContent: (conteudo: string, ctx: ParseContext) => StatementParseOutput;
-  parseSpreadsheetBuffer: (buffer: ArrayBuffer, ctx: ParseContext) => StatementParseOutput;
+interface StatementsModule {
+  detectSourceFormat: (fileName: string, bytes: Uint8Array) => SourceFormat;
+  parsePdfRows: (rows: PdfRow[], ctx?: ParseContext) => ParsedStatement;
+  parseStatementText: (text: string, ctx?: ParseContext) => ParsedStatement;
+  formatCents: (cents: number) => string;
 }
 
-interface PdfJsTextItem {
-  str?: string;
-  transform?: number[];
-  width?: number;
+interface GroupLinesModule {
+  groupDocumentPages: (
+    pages: Array<{ page: number; items: RawPdfTextItem[] }>
+  ) => PdfRow[];
+}
+
+interface ParsersModule {
+  parseOfx: (content: string, ctx?: ParseContext) => ParsedStatement;
+  parseCsv: (content: string, ctx?: ParseContext) => ParsedStatement;
+  parseXlsx: (buffer: ArrayBuffer, ctx?: ParseContext) => ParsedStatement;
+  validateStatement: (parsed: ParsedStatement) => ParsedStatement;
 }
 
 interface PdfJsPage {
-  getTextContent: () => Promise<{ items: PdfJsTextItem[] }>;
+  getTextContent: () => Promise<{ items: RawPdfTextItem[] }>;
 }
 
 interface PdfJsDocument {
@@ -70,339 +74,167 @@ const SUPPORTED_EXTENSIONS = new Set([
 
 const FIXTURE_SUBDIRS = ['itau', 'itau-fatura', 'inter', 'nubank', 'outros'];
 
-const REGEX_DATA = /\b\d{2}\/\d{2}(?:\/\d{2,4})?\b|\b\d{4}-\d{2}-\d{2}\b/;
-const REGEX_VALOR = /(?:R\$\s*)?[-+]?\s*\d{1,3}(?:\.\d{3})*,\d{2}(?!\d)/i;
-
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const FIXTURES_DIR = path.join(ROOT_DIR, 'fixtures');
 
-function normalizarSemAcento(str: string): string {
-  return str
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
 function escaparRegex(str: string): string {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function sanitizarTextoSensivel(texto: string, titularDetectado: string | null): string {
+function sanitizarTextoSensivel(texto: string, titularDetectado?: string): string {
   let out = texto;
 
-  // CPF formatado ou com rótulo
   out = out.replace(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/g, '[CPF]');
   out = out.replace(/(cpf\s*(?:\/\s*cnpj)?\s*[:.]?\s*)[\d./-]+/gi, '$1[CPF/CNPJ]');
-
-  // CNPJ formatado
   out = out.replace(/\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/g, '[CNPJ]');
 
-  // Agência e conta (exige separador : ou . após o rótulo para não mascarar "LIMITE DA CONTA -0,37")
+  // Exige separador : ou . após o rótulo para não mascarar "LIMITE DA CONTA -0,37"
   out = out.replace(/(ag[êe]ncia\s*[:.]\s*)[\d.-]+/gi, '$1[AG]');
   out = out.replace(/(\bag\b\.?\s*[:.]\s*)\d{3,6}(?:-\d)?/gi, '$1[AG]');
   out = out.replace(/(conta(?:\s+corrente)?\s*[:.]\s*)[\d.-]+/gi, '$1[CONTA]');
   out = out.replace(/(\bc\/c\b|\bcc\b\.?\s*[:.]\s*)\d{4,12}(?:-\d)?/gi, '$1[CONTA]');
 
-  // Final de cartão
   out = out.replace(/(final\s*[:.]?\s*)\d{4}\b/gi, '$1[CARTAO]');
   out = out.replace(/(?:\*{4}|x{4})[\s-]*\d{4}\b/gi, '[CARTAO]');
 
-  // Nome do titular detectado (completo e tokens individuais >= 4 letras)
   if (titularDetectado) {
     const partes = titularDetectado
       .trim()
       .split(/\s+/)
       .filter((p) => p.length >= 4);
-    const candidatos = [titularDetectado.trim(), ...partes];
-    for (const cand of candidatos) {
+    for (const cand of [titularDetectado.trim(), ...partes]) {
       if (!cand) continue;
-      const reExato = new RegExp(escaparRegex(cand), 'gi');
-      out = out.replace(reExato, '[TITULAR]');
-      const semAcento = normalizarSemAcento(cand);
-      if (semAcento !== cand.toLowerCase()) {
-        const reSemAcento = new RegExp(escaparRegex(semAcento), 'gi');
-        out = out.replace(reSemAcento, '[TITULAR]');
-      }
+      out = out.replace(new RegExp(escaparRegex(cand), 'gi'), '[TITULAR]');
     }
   }
 
   return out;
 }
 
-function formatarBRL(valor: number): string {
-  return valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-}
-
 async function listarFixtures(dir: string): Promise<string[]> {
-  let entries;
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-
-  const arquivos: string[] = [];
-  for (const entry of entries) {
-    if (entry.name.startsWith('.')) continue;
-    const fullPath = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      const sub = await listarFixtures(fullPath);
-      arquivos.push(...sub);
-    } else if (entry.isFile()) {
-      const ext = path.extname(entry.name).toLowerCase();
-      if (SUPPORTED_EXTENSIONS.has(ext)) {
-        arquivos.push(fullPath);
+  const encontrados: string[] = [];
+  async function walk(atual: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fs.readdir(atual, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(atual, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (SUPPORTED_EXTENSIONS.has(ext)) {
+          encontrados.push(fullPath);
+        }
       }
     }
   }
-  return arquivos.sort((a, b) => a.localeCompare(b));
+  await walk(dir);
+  return encontrados.sort();
 }
 
-function extrairPeriodoCabecalho(linhas: string[]): { inicio: string | null; fim: string | null } {
-  for (let i = 0; i < Math.min(linhas.length, 40); i++) {
-    const m = linhas[i].match(/(\d{2}\/\d{2}\/\d{4})\s*(?:a|at[eé]|-)\s*(\d{2}\/\d{2}\/\d{4})/i);
-    if (m) {
-      const toIso = (d: string) => {
-        const [dd, mm, yyyy] = d.split('/');
-        return `${yyyy}-${mm}-${dd}`;
-      };
-      return { inicio: toIso(m[1]), fim: toIso(m[2]) };
-    }
-  }
-  return { inicio: null, fim: null };
-}
-
-function extrairIndicesConsumidos(validos: ItemPreview[]): Set<number> {
-  const indices = new Set<number>();
-  for (const item of validos) {
-    const m = item.idTemp.match(/-(?:itau|inter|txt|ofx|csv)-(\d+)-/);
-    if (m) {
-      indices.add(Number(m[1]));
-    }
-  }
-  return indices;
-}
-
-async function extrairLinhasPdfNode(
-  filePath: string,
-  agruparTokensEmLinhas: StatementParserModule['agruparTokensEmLinhas']
-): Promise<{ rows: PdfRow[]; numPages: number }> {
-  const pdfjsLib = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJsModule;
-  const buf = await fs.readFile(filePath);
-  const data = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-
-  const loadingTask = pdfjsLib.getDocument({
-    data,
+async function extrairPaginasPdf(
+  bytes: Uint8Array,
+  groupDocumentPages: GroupLinesModule['groupDocumentPages']
+): Promise<PdfRow[]> {
+  const pdfjs = (await import('pdfjs-dist/legacy/build/pdf.mjs')) as unknown as PdfJsModule;
+  const doc = await pdfjs.getDocument({
+    data: new Uint8Array(bytes),
     useSystemFonts: true,
     disableFontFace: true,
     isEvalSupported: false,
     verbosity: 0,
-  });
-
-  const pdf = await loadingTask.promise;
-  const todasLinhas: PdfRow[] = [];
+  }).promise;
 
   try {
-    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
-      const page = await pdf.getPage(pageNum);
-      const textContent = await page.getTextContent();
-      const linhasPagina = agruparTokensEmLinhas(pageNum, textContent.items);
-      todasLinhas.push(...linhasPagina);
+    const pages: Array<{ page: number; items: RawPdfTextItem[] }> = [];
+    for (let p = 1; p <= doc.numPages; p++) {
+      const page = await doc.getPage(p);
+      const content = await page.getTextContent();
+      pages.push({ page: p, items: content.items });
     }
-    return { rows: todasLinhas, numPages: pdf.numPages };
+    return groupDocumentPages(pages);
   } finally {
-    if (typeof pdf.destroy === 'function') {
-      await pdf.destroy();
-    }
+    await doc.destroy?.();
   }
-}
-
-function rodarParserComAutoMes(
-  executar: (ctx: ParseContext) => StatementParseOutput,
-  origemLabel: string
-): { resultado: StatementParseOutput; mesUtilizado: string } {
-  const hoje = new Date();
-  const mesInicial = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}`;
-  const baseCtx: ParseContext = {
-    mesAlvo: mesInicial,
-    pessoa1: 'Juan',
-    pessoa2: 'Ana',
-    responsavelPadrao: 'Juan',
-    metodoPadrao: 'Pix/Débito',
-    origemLabel,
-  };
-
-  let resultado = executar(baseCtx);
-  let mesUtilizado = mesInicial;
-
-  // Mesmo fallback usado por ImportadorExtratoBancario.tsx quando o extrato é de outro mês
-  if (resultado.validos.length === 0 && resultado.mesDetectado && resultado.mesDetectado !== mesInicial) {
-    mesUtilizado = resultado.mesDetectado;
-    resultado = executar({ ...baseCtx, mesAlvo: mesUtilizado });
-  }
-
-  return { resultado, mesUtilizado };
-}
-
-function resumirLancamentos(validos: ItemPreview[]) {
-  let somaEntradas = 0;
-  let somaSaidas = 0;
-  const porTipo: Record<string, { qtd: number; total: number }> = {};
-
-  for (const item of validos) {
-    if (item.sinalOriginal === 'entrada') somaEntradas += item.valor;
-    else somaSaidas += item.valor;
-
-    if (!porTipo[item.tipo]) porTipo[item.tipo] = { qtd: 0, total: 0 };
-    porTipo[item.tipo].qtd += 1;
-    porTipo[item.tipo].total += item.valor;
-  }
-
-  const datas = validos.map((v) => v.data).sort();
-  const dataMin = datas[0] ?? null;
-  const dataMax = datas[datas.length - 1] ?? null;
-
-  return { somaEntradas, somaSaidas, porTipo, dataMin, dataMax };
 }
 
 async function diagnosticarArquivo(
   filePath: string,
-  parserMod: StatementParserModule
+  stmts: StatementsModule,
+  groupMod: GroupLinesModule,
+  parsers: ParsersModule
 ): Promise<void> {
   const relPath = path.relative(ROOT_DIR, filePath).replace(/\\/g, '/');
-  const ext = path.extname(filePath).toLowerCase();
   const fileName = path.basename(filePath);
+  const nodeBuf = await fs.readFile(filePath);
+  const bytes = new Uint8Array(nodeBuf.buffer, nodeBuf.byteOffset, nodeBuf.byteLength);
+  const arrayBuffer = bytes.slice().buffer;
+  const format = stmts.detectSourceFormat(fileName, bytes);
+  const ctx: ParseContext = { fileName };
+
+  let parsed: ParsedStatement;
+  if (format === 'pdf') {
+    const rows = await extrairPaginasPdf(bytes, groupMod.groupDocumentPages);
+    parsed = stmts.parsePdfRows(rows, ctx);
+  } else if (format === 'xlsx') {
+    parsed = parsers.validateStatement(parsers.parseXlsx(arrayBuffer, ctx));
+  } else {
+    const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    if (format === 'ofx') {
+      parsed = parsers.validateStatement(parsers.parseOfx(text, ctx));
+    } else if (format === 'csv') {
+      parsed = parsers.validateStatement(parsers.parseCsv(text, ctx));
+    } else {
+      parsed = stmts.parseStatementText(text, ctx);
+    }
+  }
+
+  let totalEntradasCents = 0;
+  let totalSaidasCents = 0;
+  for (const e of parsed.entries) {
+    if (e.amountCents >= 0) totalEntradasCents += e.amountCents;
+    else totalSaidasCents += Math.abs(e.amountCents);
+  }
+
+  const erros = parsed.issues.filter((i) => i.severity === 'error');
+  const avisos = parsed.issues.filter((i) => i.severity === 'warning');
 
   console.log('='.repeat(78));
-  console.log(`ARQUIVO: ${relPath} (${ext})`);
-
-  let pdfRows: PdfRow[] | null = null;
-  let numPages = 0;
-  let linhasTexto: string[] = [];
-  let resultado: StatementParseOutput;
-  let mesUtilizado: string;
-
-  if (ext === '.pdf') {
-    const extracted = await extrairLinhasPdfNode(filePath, parserMod.agruparTokensEmLinhas);
-    pdfRows = extracted.rows;
-    numPages = extracted.numPages;
-    linhasTexto = pdfRows.map((r) => r.text);
-
-    const run = rodarParserComAutoMes(
-      (ctx) => parserMod.parseStructuredPdfRows(pdfRows!, ctx),
-      fileName
-    );
-    resultado = run.resultado;
-    mesUtilizado = run.mesUtilizado;
-  } else if (ext === '.ofx' || ext === '.ofc') {
-    const conteudo = await fs.readFile(filePath, 'utf8');
-    linhasTexto = conteudo.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const run = rodarParserComAutoMes(
-      (ctx) => parserMod.parseOfxContent(conteudo, ctx),
-      fileName
-    );
-    resultado = run.resultado;
-    mesUtilizado = run.mesUtilizado;
-  } else if (ext === '.txt') {
-    const conteudo = await fs.readFile(filePath, 'utf8');
-    linhasTexto = conteudo.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    const run = rodarParserComAutoMes(
-      (ctx) => parserMod.parsePlainTextStatement(conteudo, ctx),
-      fileName
-    );
-    resultado = run.resultado;
-    mesUtilizado = run.mesUtilizado;
-  } else {
-    const buf = await fs.readFile(filePath);
-    const arrayBuffer = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
-    const run = rodarParserComAutoMes(
-      (ctx) => parserMod.parseSpreadsheetBuffer(arrayBuffer, ctx),
-      fileName
-    );
-    resultado = run.resultado;
-    mesUtilizado = run.mesUtilizado;
-  }
-
-  const periodoCabecalho = extrairPeriodoCabecalho(linhasTexto);
-  const resumo = resumirLancamentos(resultado.validos);
-
-  console.log(`  Banco detectado     : ${resultado.bancoDetectado}`);
+  console.log(`Arquivo             : ${relPath}`);
+  console.log(`Banco / Tipo / Fmt  : ${parsed.bank} | ${parsed.kind} | ${parsed.format}`);
   console.log(
-    `  Titular detectado   : ${resultado.titularDetectado ? 'sim (mascarado)' : 'não'}`
-  );
-  if (ext === '.pdf') {
-    console.log(`  Páginas / Linhas PDF: ${numPages} página(s), ${pdfRows?.length ?? 0} linha(s) agrupada(s)`);
-  }
-  console.log(
-    `  Período (cabeçalho) : ${
-      periodoCabecalho.inicio && periodoCabecalho.fim
-        ? `${periodoCabecalho.inicio} a ${periodoCabecalho.fim}`
-        : 'não detectado'
+    `Período             : ${
+      parsed.period ? `${parsed.period.start} a ${parsed.period.end}` : 'não detectado'
     }`
   );
+  console.log(`Lançamentos         : ${parsed.entries.length}`);
+  console.log(`Soma de entradas    : ${stmts.formatCents(totalEntradasCents)}`);
+  console.log(`Soma de saídas      : ${stmts.formatCents(totalSaidasCents)}`);
   console.log(
-    `  Mês detectado/usado : ${resultado.mesDetectado ?? 'nenhum'} (filtro usado: ${mesUtilizado})`
-  );
-  console.log(
-    `  Datas lançamentos   : ${
-      resumo.dataMin && resumo.dataMax ? `${resumo.dataMin} a ${resumo.dataMax}` : 'nenhum'
+    `Saldo inicial/final : ${
+      parsed.openingBalanceCents !== undefined
+        ? stmts.formatCents(parsed.openingBalanceCents)
+        : 'n/d'
+    } → ${
+      parsed.closingBalanceCents !== undefined
+        ? stmts.formatCents(parsed.closingBalanceCents)
+        : 'n/d'
     }`
   );
-  console.log(
-    `  Nº de lançamentos   : ${resultado.validos.length} válido(s) | ${resultado.ignoradosOutroMes} outro mês | ${resultado.saldosDiariosIgnorados} saldo(s) diário(s) ignorado(s)`
-  );
-  console.log(`  Soma de entradas    : ${formatarBRL(resumo.somaEntradas)}`);
-  console.log(`  Soma de saídas      : ${formatarBRL(resumo.somaSaidas)}`);
+  console.log(`Issues              : ${erros.length} erro(s), ${avisos.length} aviso(s)`);
 
-  const tiposResumo = Object.entries(resumo.porTipo)
-    .map(([tipo, info]) => `${tipo}: ${info.qtd} (${formatarBRL(info.total)})`)
-    .join(' | ');
-  if (tiposResumo) {
-    console.log(`  Por tipo (atual)    : ${tiposResumo}`);
-  }
-
-  if (resultado.ultimoSaldoMes) {
-    console.log(
-      `  Saldo fim do mês    : ${formatarBRL(resultado.ultimoSaldoMes.saldoFinal)} em ${resultado.ultimoSaldoMes.dataUltimoDia} (${resultado.ultimoSaldoMes.banco})`
-    );
-  } else {
-    console.log('  Saldo fim do mês    : não detectado');
-  }
-
-  if (pdfRows) {
-    const consumidos = extrairIndicesConsumidos(resultado.validos);
-    const naoConsumidas = pdfRows
-      .map((row, idx) => ({ row, idx }))
-      .filter(({ idx }) => !consumidos.has(idx));
-
-    const suspeitas = naoConsumidas.filter(
-      ({ row }) => REGEX_DATA.test(row.text) || REGEX_VALOR.test(row.text)
-    );
-
-    console.log(
-      `  Linhas PDF não viraram lançamento: ${naoConsumidas.length} total (${suspeitas.length} com data ou valor)`
-    );
-
-    if (naoConsumidas.length > 0) {
-      console.log('  --- Detalhe das linhas do PDF que não viraram lançamento ---');
-      for (const { row, idx } of naoConsumidas) {
-        const flag = REGEX_DATA.test(row.text) && REGEX_VALOR.test(row.text)
-          ? '[DATA+VALOR]'
-          : REGEX_VALOR.test(row.text)
-          ? '[VALOR]'
-          : REGEX_DATA.test(row.text)
-          ? '[DATA]'
-          : '[TEXTO]';
-        const textoSeguro = sanitizarTextoSensivel(row.text, resultado.titularDetectado);
-        const xMin = row.tokens[0]?.x ?? 0;
-        const xMax = row.tokens[row.tokens.length - 1]?.x ?? 0;
-        console.log(
-          `    p${row.page} #${String(idx).padStart(3, '0')} y=${row.y.toFixed(1).padStart(5, ' ')} x=[${xMin.toFixed(0)}..${xMax.toFixed(0)}] ${flag.padEnd(12, ' ')} ${textoSeguro}`
-        );
-      }
-    }
+  for (const issue of parsed.issues) {
+    const msgSegura = sanitizarTextoSensivel(issue.message, parsed.holderName);
+    const rawSegura = issue.rawLine
+      ? ` | raw: ${sanitizarTextoSensivel(issue.rawLine, parsed.holderName)}`
+      : '';
+    console.log(`  [${issue.severity.toUpperCase()}] ${issue.code}: ${msgSegura}${rawSegura}`);
   }
 }
 
@@ -415,14 +247,9 @@ async function main(): Promise<void> {
     for (const sub of FIXTURE_SUBDIRS) {
       console.log(`  - fixtures/${sub}/`);
     }
-    console.log(
-      'Adicione extratos reais (ex.: PDFs do Itaú em fixtures/itau/) e execute novamente.'
-    );
     return;
   }
 
-  // Carrega src/lib/statementParser.ts via Vite SSR loader para suportar imports sem extensão
-  // sem alterar nenhum arquivo de produção nem exigir dependências extras.
   const viteServer = await createServer({
     root: ROOT_DIR,
     logLevel: 'silent',
@@ -431,14 +258,29 @@ async function main(): Promise<void> {
   });
 
   try {
-    const parserMod = (await viteServer.ssrLoadModule(
-      '/src/lib/statementParser.ts'
-    )) as StatementParserModule;
+    const stmts = (await viteServer.ssrLoadModule(
+      '/src/lib/statements/index.ts'
+    )) as StatementsModule;
+    const groupMod = (await viteServer.ssrLoadModule(
+      '/src/lib/statements/pdf/groupLines.ts'
+    )) as GroupLinesModule;
+    const [ofxMod, csvMod, xlsxMod, valMod] = await Promise.all([
+      viteServer.ssrLoadModule('/src/lib/statements/parsers/ofx.ts'),
+      viteServer.ssrLoadModule('/src/lib/statements/parsers/csv.ts'),
+      viteServer.ssrLoadModule('/src/lib/statements/parsers/xlsx.ts'),
+      viteServer.ssrLoadModule('/src/lib/statements/shared/validate.ts'),
+    ]);
+    const parsers: ParsersModule = {
+      parseOfx: ofxMod.parseOfx,
+      parseCsv: csvMod.parseCsv,
+      parseXlsx: xlsxMod.parseXlsx,
+      validateStatement: valMod.validateStatement,
+    };
 
     console.log(`Diagnóstico iniciado: ${arquivos.length} fixture(s) encontrada(s).\n`);
     for (const arquivo of arquivos) {
       try {
-        await diagnosticarArquivo(arquivo, parserMod);
+        await diagnosticarArquivo(arquivo, stmts, groupMod, parsers);
       } catch (err) {
         const relPath = path.relative(ROOT_DIR, arquivo).replace(/\\/g, '/');
         const msg = err instanceof Error ? err.message : String(err);

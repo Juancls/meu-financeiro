@@ -32,6 +32,7 @@ import { CardTransacao } from '../components/CardTransacao';
 import { ImportadorExtratoBancario } from '../components/ImportadorExtratoBancario';
 import { somarSaldos } from '../lib/saldosFechamento';
 import { BUDGET_ALERT_RATIO, somarLimitesParaVisao } from '../lib/budgets';
+import { toCents, toReais } from '../lib/money';
 import type { EscopoParcela } from '../lib/creditPurchases';
 
 interface HomeViewProps {
@@ -113,16 +114,16 @@ export function HomeView({
   const [categoriaFocada, setCategoriaFocada] = useState<string | null>(null);
 
   const gastosPorCategoria = useMemo(() => {
-    const mapa: Record<string, number> = {};
+    const mapaCents: Record<string, number> = {};
     transacoesDoMes
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
-        mapa[t.categoria] = (mapa[t.categoria] || 0) + t.valor;
+        mapaCents[t.categoria] = (mapaCents[t.categoria] || 0) + toCents(t.valor);
       });
-    return Object.entries(mapa)
-      .map(([categoria, total], idx) => ({
+    return Object.entries(mapaCents)
+      .map(([categoria, totalCents], idx) => ({
         categoria,
-        total: Number(total.toFixed(2)),
+        total: toReais(totalCents),
         cor: CORES_CATEGORIA[categoria] || CORES_GRAFICO[idx % CORES_GRAFICO.length],
       }))
       .sort((a, b) => b.total - a.total);

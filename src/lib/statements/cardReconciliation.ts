@@ -313,6 +313,12 @@ export function reconcileInvoicePayments(
 
   const results: InvoicePaymentReconciliation[] = [];
   const associatedCycleKeys = new Set<string>();
+  // Ciclos já associados diretamente via colunas `cartao_id` + `ciclo_fatura` (Adendo Fase 6)
+  for (const t of transacoesExistentes) {
+    if (t.tipo === 'transferencia_interna' && t.cartaoId && t.cicloFatura) {
+      associatedCycleKeys.add(`${t.cartaoId}::${t.cicloFatura}`);
+    }
+  }
 
   entries.forEach((entry, entryIndex) => {
     if (!isCardInvoicePayment(entry.rawDescription, entry.amountCents)) return;
@@ -540,9 +546,16 @@ export function reconcileInvoicePayments(
 export function buildTransactionsForInvoiceAction(
   rec: InvoicePaymentReconciliation,
   action: InvoicePaymentActionId,
-  opts: { responsavelFallback: string; origemTag?: string; createId?: (suffix: string) => string }
+  opts: {
+    responsavelFallback: string;
+    origemTag?: string;
+    importHash?: string;
+    createId?: (suffix: string) => string;
+  }
 ): Transaction[] {
   const responsavelCartao = rec.matched?.card.responsavel || opts.responsavelFallback;
+  const cartaoId = rec.matched?.card.id;
+  const cicloFatura = rec.matched?.ciclo.fimISO;
   const makeId = (suffix: string) =>
     opts.createId
       ? opts.createId(suffix)
@@ -560,6 +573,11 @@ export function buildTransactionsForInvoiceAction(
         tags: opts.origemTag ? [opts.origemTag] : [],
         metodoPagamento: 'Pix/Débito',
         responsavel: responsavelCartao,
+        descricaoOriginal: rec.entry.rawDescription,
+        origem: 'importacao_extrato',
+        ...(cartaoId ? { cartaoId } : {}),
+        ...(cicloFatura ? { cicloFatura } : {}),
+        ...(opts.importHash ? { importHash: opts.importHash } : {}),
         pendenteSync: false,
       },
     ];
@@ -575,6 +593,11 @@ export function buildTransactionsForInvoiceAction(
     tags: ['#MovimentaçãoInterna'],
     metodoPagamento: 'Pix/Débito',
     responsavel: responsavelCartao,
+    descricaoOriginal: rec.entry.rawDescription,
+    origem: 'importacao_extrato',
+    ...(cartaoId ? { cartaoId } : {}),
+    ...(cicloFatura ? { cicloFatura } : {}),
+    ...(opts.importHash ? { importHash: opts.importHash } : {}),
     pendenteSync: false,
   };
 
@@ -602,6 +625,10 @@ export function buildTransactionsForInvoiceAction(
     tags: opts.origemTag ? [opts.origemTag] : [],
     metodoPagamento: 'Pix/Débito',
     responsavel: responsavelCartao,
+    descricaoOriginal: rec.entry.rawDescription,
+    origem: 'importacao_extrato',
+    ...(cartaoId ? { cartaoId } : {}),
+    ...(cicloFatura ? { cicloFatura } : {}),
     pendenteSync: false,
   };
 
@@ -623,6 +650,12 @@ export function detectPaidAsExpenseForCycle(
   const candidatos = transacoes.filter((t) => {
     if (t.tipo !== 'despesa') return false;
     if (t.metodoPagamento === 'Cartão de Crédito') return false;
+
+    // Associação direta pelas colunas `cartao_id` + `ciclo_fatura` (Adendo Fase 6)
+    if (t.cartaoId && t.cicloFatura) {
+      return t.cartaoId === card.id && t.cicloFatura === ciclo.fimISO;
+    }
+
     if (!isCardInvoicePayment(t.local, -toCents(t.valor))) return false;
 
     // Pagamento ocorre entre o início do ciclo (antecipado) e até N dias após o fechamento
@@ -640,8 +673,11 @@ export function detectPaidAsExpenseForCycle(
 
   if (candidatos.length === 0) return null;
 
-  // Prefere match por nome do cartão, depois o pagamento mais próximo da data de fechamento/vencimento
+  // Prefere associação direta por (cartaoId, cicloFatura), depois match por nome do cartão, depois proximidade
   const ordenados = [...candidatos].sort((a, b) => {
+    const aDirect = a.cartaoId === card.id && a.cicloFatura === ciclo.fimISO ? 0 : 1;
+    const bDirect = b.cartaoId === card.id && b.cicloFatura === ciclo.fimISO ? 0 : 1;
+    if (aDirect !== bDirect) return aDirect - bDirect;
     const aName = cartaoCasaComDescricao(card, a.local) ? 0 : 1;
     const bName = cartaoCasaComDescricao(card, b.local) ? 0 : 1;
     if (aName !== bName) return aName - bName;

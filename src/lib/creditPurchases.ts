@@ -9,9 +9,8 @@ import {
   type Transaction,
   MESES_CURTOS,
   aplicarCartaoNasTags,
-  aplicarGrupoCompraNasTags,
   extrairCartaoDaTransacao,
-  extrairGrupoCompraDaTransacao,
+  obterGrupoCompraId,
   normalizarTextoBusca,
 } from '../types';
 import { splitCents, sumCents, toCents, toReais } from './money';
@@ -29,6 +28,7 @@ export interface CompraCreditoInput {
   parcelas: number;
   dataCompra: string; // YYYY-MM-DD
   cartaoNome: string;
+  cartaoId?: string;
   responsavel: string;
   categoria: string;
   tagsExtras?: string[];
@@ -183,11 +183,7 @@ export function gerarLancamentosCompraCredito(
       ? (opts.grupoId ?? `${ts.toString(36)}-${Math.random().toString(36).slice(2, 7)}`)
       : null;
 
-  let tags = aplicarCartaoNasTags(input.tagsExtras ?? [], cartaoNome);
-  if (grupoId) {
-    tags = aplicarGrupoCompraNasTags(tags, grupoId);
-  }
-
+  const tags = aplicarCartaoNasTags(input.tagsExtras ?? [], cartaoNome);
   const sufixo = grupoId ?? Math.random().toString(36).slice(2, 7);
 
   const transacoes: Transaction[] = parcelasCents.map((cents, idx) => ({
@@ -199,7 +195,16 @@ export function gerarLancamentosCompraCredito(
     categoria,
     tags: [...tags],
     metodoPagamento: 'Cartão de Crédito',
-    ...(qtd > 1 ? { parcelaInfo: `${idx + 1}/${qtd}` } : {}),
+    ...(qtd > 1
+      ? {
+          parcelaInfo: `${idx + 1}/${qtd}`,
+          parcelaNumero: idx + 1,
+          parcelaTotal: qtd,
+        }
+      : {}),
+    ...(grupoId ? { grupoCompraId: grupoId } : {}),
+    ...(input.cartaoId ? { cartaoId: input.cartaoId } : {}),
+    origem: 'manual',
     responsavel,
     pendenteSync: false,
   }));
@@ -220,19 +225,19 @@ export function parseParcelaInfo(
   return { atual, total };
 }
 
-/** Retorna todas as transações irmãs de um mesmo grupo `#compra:<id>`, ordenadas. */
+/** Retorna todas as transações irmãs de um mesmo grupo (`grupoCompraId` ou tag legada `#compra:<id>`), ordenadas. */
 export function obterParcelasDoGrupo(
   transacoes: readonly Transaction[],
   alvo: Transaction
 ): Transaction[] {
-  const grupoId = extrairGrupoCompraDaTransacao(alvo.tags);
+  const grupoId = obterGrupoCompraId(alvo);
   if (!grupoId) return [alvo];
 
   return transacoes
-    .filter((t) => extrairGrupoCompraDaTransacao(t.tags) === grupoId)
+    .filter((t) => obterGrupoCompraId(t) === grupoId)
     .sort((a, b) => {
-      const pa = parseParcelaInfo(a.parcelaInfo)?.atual ?? 0;
-      const pb = parseParcelaInfo(b.parcelaInfo)?.atual ?? 0;
+      const pa = a.parcelaNumero ?? parseParcelaInfo(a.parcelaInfo)?.atual ?? 0;
+      const pb = b.parcelaNumero ?? parseParcelaInfo(b.parcelaInfo)?.atual ?? 0;
       if (pa !== pb) return pa - pb;
       return a.data.localeCompare(b.data);
     });
@@ -252,11 +257,11 @@ export function selecionarIdsPorEscopo(
   }
 
   // 'seguintes': a parcela atual e todas as posteriores do mesmo grupo
-  const numAlvo = parseParcelaInfo(alvo.parcelaInfo)?.atual;
+  const numAlvo = alvo.parcelaNumero ?? parseParcelaInfo(alvo.parcelaInfo)?.atual;
   return irmas
     .filter((t) => {
       if (t.id === alvo.id) return true;
-      const numT = parseParcelaInfo(t.parcelaInfo)?.atual;
+      const numT = t.parcelaNumero ?? parseParcelaInfo(t.parcelaInfo)?.atual;
       if (numAlvo !== undefined && numT !== undefined) {
         return numT >= numAlvo;
       }
@@ -272,6 +277,7 @@ export interface EdicaoParcelaPatch {
   valor?: number;
   data?: string;
   cartaoNome?: string | null;
+  cartaoId?: string | null;
   tagsVisiveis?: string[];
 }
 
@@ -294,7 +300,7 @@ export function montarTransacoesEditadasPorEscopo(
   for (const t of transacoes) {
     if (!idsAfetados.has(t.id)) continue;
 
-    const grupoAtual = extrairGrupoCompraDaTransacao(t.tags);
+    const grupoAtual = obterGrupoCompraId(t);
     let novasTags = patch.tagsVisiveis !== undefined ? [...patch.tagsVisiveis] : [...t.tags];
 
     const cartaoFinal =
@@ -303,9 +309,6 @@ export function montarTransacoesEditadasPorEscopo(
         : extrairCartaoDaTransacao(t.tags);
 
     novasTags = aplicarCartaoNasTags(novasTags, cartaoFinal);
-    if (grupoAtual) {
-      novasTags = aplicarGrupoCompraNasTags(novasTags, grupoAtual);
-    }
 
     modificadas.push({
       ...t,
@@ -315,6 +318,10 @@ export function montarTransacoesEditadasPorEscopo(
       valor: patch.valor !== undefined ? patch.valor : t.valor,
       data: escopo === 'unica' && patch.data !== undefined ? patch.data : t.data,
       tags: novasTags,
+      ...(grupoAtual ? { grupoCompraId: grupoAtual } : {}),
+      ...(patch.cartaoId !== undefined
+        ? { cartaoId: patch.cartaoId ?? undefined }
+        : {}),
       pendenteSync: false,
     });
   }
@@ -362,6 +369,7 @@ export function calcularCicloPorFechamento(
   const transacoesCiclo = transacoes.filter((t) => {
     if (t.tipo !== 'despesa' || t.metodoPagamento !== 'Cartão de Crédito') return false;
     if (t.data < inicioISO || t.data > fimISO) return false;
+    if (t.cartaoId) return t.cartaoId === card.id;
     const cartaoTag = extrairCartaoDaTransacao(t.tags);
     return Boolean(cartaoTag && normalizarTextoBusca(cartaoTag) === nomeNorm);
   });
@@ -444,6 +452,7 @@ export function normalizarCartao(raw: CreditCard): CreditCard {
     limite: Number(raw.limite) || 0,
     ...(raw.favorito !== undefined ? { favorito: Boolean(raw.favorito) } : {}),
     ...(raw.responsavel ? { responsavel: String(raw.responsavel) } : {}),
+    ...(raw.ativo !== undefined ? { ativo: Boolean(raw.ativo) } : {}),
   };
 }
 

@@ -28,6 +28,7 @@ import {
   sugerirDivisaoMetade,
   temDivisaoIndividual,
 } from '../lib/budgets';
+import { toCents, toReais } from '../lib/money';
 import {
   SoftCard,
   AmountDisplay,
@@ -170,7 +171,7 @@ export function MetasView({
   };
 
   const metasFiltradas = metas.filter((m) => {
-    const concluida = m.guardado >= m.meta && m.meta > 0;
+    const concluida = toCents(m.guardado) >= toCents(m.meta) && toCents(m.meta) > 0;
     return filtroMetas === 'concluidas' ? concluida : !concluida;
   });
 
@@ -431,9 +432,11 @@ export function MetasView({
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {metasFiltradas.map((g) => {
-                    const ratio = g.meta > 0 ? g.guardado / g.meta : 0;
-                    const done = ratio >= 1;
-                    const faltam = Math.max(0, g.meta - g.guardado);
+                    const metaCents = toCents(g.meta);
+                    const guardadoCents = toCents(g.guardado);
+                    const ratio = metaCents > 0 ? guardadoCents / metaCents : 0;
+                    const done = metaCents > 0 && guardadoCents >= metaCents;
+                    const faltam = toReais(Math.max(0, metaCents - guardadoCents));
                     return (
                       <SoftCard key={g.id} className="space-y-3 !p-4">
                         <div className="flex items-start justify-between gap-2">

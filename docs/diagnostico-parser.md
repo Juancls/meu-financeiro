@@ -232,3 +232,20 @@ A convenção já existente no app **alinha exatamente** com o padrão previsto 
   2. Tag de grupo (ex.: `#compra:<id>`, ocultada em `obterTagsVisiveis`) para editar/excluir "esta parcela" vs. "esta e as seguintes"/"todas".
   3. Aumentar limite de parcelas de `24x` para `48x` no lançamento rápido.
   4. Adicionar `diaVencimento?: number` opcional em `CreditCard` e conferência por ciclo fechado na aba de cartões.
+
+---
+
+## 3. Adendo de Schema (`migracao-banco-v1.sql` vs código original)
+
+Conforme `docs/adendo-prompt-banco.md`, a migração de banco introduziu tabelas normalizadas e colunas novas em relação ao que o código original assumia:
+
+| Aspecto | Código original (pré-Fase A) | Schema real (`migracao-banco-v1.sql` — adotado na Fase A) |
+|---|---|---|
+| Filtro `conta_id` em `transacoes` | `.or('conta_id.eq.casal,conta_id.is.null')` | `conta_id NOT NULL` → `.eq('conta_id', 'casal')` |
+| Colunas extras em `transacoes` | Apenas `parcela_info` + tags `#cartao:`/`#compra:` | `descricao_original`, `origem`, `cartao_id`, `grupo_compra_id`, `parcela_numero`, `parcela_total`, `ciclo_fatura`, `import_hash` (único por `conta_id`), `updated_at` (mantendo `parcela_info`) |
+| `saldos_fim_mes` | Sem coluna `origem`; upsert só por `id` | Coluna `origem` (`manual`/`importacao`) + unicidade `(conta_id, mes, banco, responsavel)` |
+| Cartões, metas, orçamentos e totais de fatura | Empacotados em `config_casal.orcamentos` (sentinela `__app_extras_v2__`) | Tabelas dedicadas `cartoes`, `metas_poupanca`, `orcamentos` (`responsavel = ''` para conjunto) + view `orcamentos_totais`, e `fatura_totais`. Escrita no jsonb legado removida; leitura de reserva mantida apenas quando as tabelas novas estiverem vazias. |
+| Regras de categorização | Somente `localStorage` | Tabela `regras_categoria` (única por `conta_id, chave, tipo`) com `SupabaseRulesRepository` + fallback automático para `localStorage` |
+| Tipo monetário no banco | `numeric` | `numeric(14,2)` (exato — sem migração para centavos no banco; centavos inteiros apenas no cálculo em memória no frontend) |
+| `enxoval` | Tabela e fluxo próprios | Intocados conforme regra inegociável |
+

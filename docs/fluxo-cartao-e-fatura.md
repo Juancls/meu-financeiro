@@ -18,9 +18,9 @@ Como não há leitor de fatura PDF (sem fixtures de fatura), compras no cartão 
   - **Modo "Valor da parcela"**: repete o valor exato da parcela em todos os meses.
 - **Datas e marcação**:
   - Cada parcela `i` avança `i - 1` meses mantendo o dia (com clamp para fim de mês: `31/01` -> `28/02`, `31/03`).
-  - Todas as parcelas compartilham uma tag de grupo `#compra:<id>` (além da tag do cartão `#cartao:<nome>`), e `parcelaInfo = "i/N"` quando `N > 1`.
+  - Todas as parcelas compartilham a coluna **`grupo_compra_id`** (`grupoCompraId`), além de gravarem **`cartao_id`**, **`parcela_numero`**, **`parcela_total`**, `origem = 'manual'`, e manterem `parcelaInfo = "i/N"` e a tag `#cartao:<nome>` para compatibilidade. Lançamentos legados com tag `#compra:<id>` continuam sendo agrupados via `obterGrupoCompraId`.
 - **Edição e exclusão por escopo**:
-  - Ao editar ou excluir uma parcela que pertence a um grupo `#compra:<id>`, o app pergunta o escopo: **Só esta parcela**, **Esta e as seguintes** ou **Todas as parcelas** (`aplicarEdicaoParcelasPorEscopo` / `filtrarExclusaoParcelasPorEscopo`).
+  - Ao editar ou excluir uma parcela que pertence a um grupo (`grupoCompraId` ou `#compra:<id>` legado), o app pergunta o escopo: **Só esta parcela**, **Esta e as seguintes** ou **Todas as parcelas** (`montarTransacoesEditadasPorEscopo` / `selecionarIdsPorEscopo`).
 
 ---
 
@@ -28,9 +28,9 @@ Como não há leitor de fatura PDF (sem fixtures de fatura), compras no cartão 
 
 Sem precisar de PDF de fatura, o casal pode conferir se todas as compras do ciclo fechado foram lançadas:
 
-1. Cada cartão possui `diaFechamento` (e opcionalmente `diaVencimento`) configurado em `ModalCartoes.tsx`.
-2. Para o ciclo fechado anterior (`calcularCicloFechadoAnterior`), o app soma todas as despesas lançadas naquele cartão dentro do período (`lancadoCents`).
-3. O usuário informa o **total real da fatura** (salvo em `faturasTotais` dentro do bloco de extras de `config_casal.orcamentos` + `localStorage`).
+1. Cada cartão possui `dia_fechamento` e `dia_vencimento` persistidos na tabela `cartoes` (`ModalCartoes.tsx`).
+2. Para o ciclo fechado anterior (`calcularCicloFechadoAnterior`), o app soma todas as despesas lançadas naquele cartão dentro do período (`lancadoCents`), preferindo `cartao_id` e fazendo fallback para a tag `#cartao:<nome>`.
+3. O usuário informa o **total real da fatura**, persistido na tabela **`fatura_totais`** (`cartao_id, ciclo_fim, total`) + cache em `localStorage`.
 4. `conferirFaturaCiclo()` calcula em centavos:
    - **Conferido**: diferença `0` (lançamentos batem com a fatura).
    - **Falta lançar `R$ X`**: `totalFaturaCents > lancadoCents` (com atalho para lançar compra).
@@ -44,7 +44,7 @@ Quando o extrato da **conta bancária** é importado, o pagamento da fatura apar
 
 Se essa linha for importada cegamente como despesa **junto** com as compras individuais do cartão, o mesmo dinheiro é contado duas vezes. Por outro lado, se for ignorada quando o casal não lançou as compras do cartão, os gastos desaparecem.
 
-O reconciliador (`reconcileCardInvoicePayment`) calcula a cobertura do ciclo correspondente em centavos inteiros — usando tolerância configurável `CARD_COVERAGE_TOLERANCE` (`1%` ou `R$ 1,00`, o que for maior) — e trata todos os cenários abaixo:
+O reconciliador (`reconcileInvoicePayments`) calcula a cobertura do ciclo correspondente em centavos inteiros — usando tolerância configurável `CARD_COVERAGE_TOLERANCE` (`1%` ou `R$ 1,00`, o que for maior) — grava **`cartao_id`**, **`ciclo_fatura`**, `descricao_original`, `origem = 'importacao_extrato'` e **`import_hash`** no lançamento de pagamento (permitindo associar pagamento ↔ ciclo diretamente sem recalcular) e trata todos os cenários abaixo:
 
 | Cenário | Situação detectada | Comportamento na revisão |
 |---|---|---|

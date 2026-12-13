@@ -80,6 +80,12 @@ export interface SaldoFinalBancoMes {
   dataUltimoDia: string; // YYYY-MM-DD
   saldoFinal: number;
   responsavel: string;
+  /**
+   * Origem do saldo. Opcional e informativo: a tabela `saldos_fim_mes` não tem
+   * coluna para isso, então NÃO é enviado ao Supabase (só fica no cache local).
+   * Nenhuma regra de negócio depende deste campo.
+   */
+  origem?: 'manual' | 'importacao';
 }
 
 export const COMODOS_PADRAO = [

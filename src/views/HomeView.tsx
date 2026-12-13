@@ -10,6 +10,7 @@ import {
   FileText,
   ChevronRight,
   Plus,
+  Pencil,
 } from 'lucide-react';
 import { ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import {
@@ -28,6 +29,7 @@ import {
 import { SoftCard, AmountDisplay, ProgressBar, Pill, EmptyState } from '../components/ui/Primitives';
 import { CardTransacao } from '../components/CardTransacao';
 import { ImportadorExtratoBancario } from '../components/ImportadorExtratoBancario';
+import { somarSaldos } from '../lib/saldosFechamento';
 
 interface HomeViewProps {
   mesSelecionado: string;
@@ -55,6 +57,7 @@ interface HomeViewProps {
   itensEnxoval: EnxovalItem[];
   qtdObsDoMes: number;
   saldosFimMesAtual: SaldoFinalBancoMes[];
+  todosSaldosFimMes: SaldoFinalBancoMes[];
   contasFixasPendentes: Transaction[];
   onRepetirContasFixas: () => Promise<void>;
   onEditarTransacao: (t: Transaction) => void;
@@ -66,6 +69,7 @@ interface HomeViewProps {
   onIrParaPoupanca: () => void;
   onIrParaEnxoval: () => void;
   onAbrirCartoes: () => void;
+  onAbrirSaldos: () => void;
 }
 
 export function HomeView({
@@ -83,6 +87,7 @@ export function HomeView({
   itensEnxoval,
   qtdObsDoMes,
   saldosFimMesAtual,
+  todosSaldosFimMes,
   contasFixasPendentes,
   onRepetirContasFixas,
   onEditarTransacao,
@@ -94,6 +99,7 @@ export function HomeView({
   onIrParaPoupanca,
   onIrParaEnxoval,
   onAbrirCartoes,
+  onAbrirSaldos,
 }: HomeViewProps) {
   const [categoriaFocada, setCategoriaFocada] = useState<string | null>(null);
 
@@ -133,6 +139,7 @@ export function HomeView({
 
   const catSelecionadaObj = gastosPorCategoria.find((c) => c.categoria === categoriaFocada) || null;
   const totalPessoas = resumoPorPessoa.p1Gastos + resumoPorPessoa.p2Gastos;
+  const totalSaldosMes = somarSaldos(saldosFimMesAtual);
 
   return (
     <div className="space-y-5">
@@ -155,23 +162,47 @@ export function HomeView({
             </p>
           </div>
 
-          {saldosFimMesAtual.length > 0 && (
-            <div className="bg-surface rounded-2xl px-3.5 py-2.5 space-y-1 sm:text-right border border-subtle">
+          {saldosFimMesAtual.length > 0 ? (
+            <button
+              type="button"
+              onClick={onAbrirSaldos}
+              title="Editar saldos de fechamento"
+              className="pressable bg-surface rounded-2xl px-3.5 py-2.5 space-y-1 text-left sm:text-right border border-subtle hover:border-strong cursor-pointer"
+            >
               <span className="text-[10.5px] text-muted font-semibold inline-flex items-center gap-1">
                 <Landmark size={12} className="text-positive" />
                 Saldo real fim do mês (fora do cálculo)
+                <Pencil size={10} className="text-faint" />
               </span>
               <div className="flex flex-wrap sm:justify-end gap-x-3 gap-y-0.5 text-xs">
                 {saldosFimMesAtual.map((s) => (
                   <span key={s.id} className="text-muted">
-                    {s.banco}:{' '}
+                    {s.banco}
+                    {filtroPessoaGlobal === 'Todos' ? ` (${s.responsavel})` : ''}:{' '}
                     <strong className={s.saldoFinal >= 0 ? 'text-positive' : 'text-accent'}>
                       {formatarMoeda(s.saldoFinal)}
                     </strong>
                   </span>
                 ))}
               </div>
-            </div>
+              {saldosFimMesAtual.length > 1 && (
+                <div className="text-xs text-muted tabular-nums">
+                  Total:{' '}
+                  <strong className={totalSaldosMes >= 0 ? 'text-ink' : 'text-accent'}>
+                    {formatarMoeda(totalSaldosMes)}
+                  </strong>
+                </div>
+              )}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onAbrirSaldos}
+              className="pressable bg-surface rounded-2xl px-3.5 py-2.5 text-[11px] text-muted font-semibold inline-flex items-center gap-1.5 border border-dashed border-subtle hover:text-ink cursor-pointer self-start"
+            >
+              <Landmark size={13} className="text-positive" />
+              Informar saldo de fechamento
+            </button>
           )}
         </div>
 
@@ -496,6 +527,7 @@ export function HomeView({
               pessoa2={pessoa2}
               transacoesExistentes={todasTransacoes}
               saldosMesAtual={saldosFimMesAtual}
+              todosSaldos={todosSaldosFimMes}
               onImportar={onImportarExtrato}
               onRemoverSaldoFimMes={onRemoverSaldoFimMes}
               triggerCompacto

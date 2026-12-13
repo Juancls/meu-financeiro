@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { computeImportHash } from '../importHash';
 import type { ParsedStatement } from '../types';
 import { centsToReais, toTransactions } from '../toTransactions';
 
@@ -54,6 +55,9 @@ describe('toTransactions', () => {
         categoria: 'Outros',
         tags: ['#Itaú'],
         metodoPagamento: 'Pix/Débito',
+        descricaoOriginal: 'COMPRA DÉBITO CANTINA SERRA & SOARES',
+        origem: 'importacao_extrato',
+        importHash: computeImportHash('2026-11-30', -1600, 'COMPRA DÉBITO CANTINA SERRA & SOARES', 1),
         responsavel: 'Juan',
         pendenteSync: false,
       },
@@ -66,6 +70,9 @@ describe('toTransactions', () => {
         categoria: 'Outros',
         tags: ['#Itaú'],
         metodoPagamento: 'Pix/Débito',
+        descricaoOriginal: 'SALÁRIO W W W DISTRIBUIDORA E IMPORTAD',
+        origem: 'importacao_extrato',
+        importHash: computeImportHash('2026-11-28', 125100, 'SALÁRIO W W W DISTRIBUIDORA E IMPORTAD', 1),
         responsavel: 'Juan',
         pendenteSync: false,
       },
@@ -114,6 +121,11 @@ describe('toTransactions', () => {
       tags: ['#cartao:Itaú Click'],
       metodoPagamento: 'Cartão de Crédito',
       parcelaInfo: '3/10',
+      parcelaNumero: 3,
+      parcelaTotal: 10,
+      descricaoOriginal: 'LOJA EXEMPLO 03/10',
+      origem: 'importacao_fatura',
+      importHash: computeImportHash('2026-11-15', -3334, 'LOJA EXEMPLO 03/10', 1),
       responsavel: 'Ana',
       pendenteSync: false,
     });

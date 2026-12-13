@@ -9,6 +9,7 @@ import {
   formatarDataBR,
   nomeMesAno,
 } from '../types';
+import { toCents, toReais } from '../lib/money';
 
 interface ExportadorRelatorioProps {
   mesSelecionado: string;
@@ -47,34 +48,46 @@ export function ExportadorRelatorio({
   saldosFimMes = [],
 }: ExportadorRelatorioProps) {
   const calcularResumo = () => {
-    let receitas = 0;
-    let despesas = 0;
-    let poupado = 0;
-    let resgatado = 0;
+    let receitasCents = 0;
+    let despesasCents = 0;
+    let poupadoCents = 0;
+    let resgatadoCents = 0;
 
-    const porCategoria: Record<string, number> = {};
-    const porMetodo: Record<string, number> = {};
-    const porPessoa: Record<string, number> = {
+    const porCategoriaCents: Record<string, number> = {};
+    const porMetodoCents: Record<string, number> = {};
+    const porPessoaCents: Record<string, number> = {
       [pessoa1]: 0,
       [pessoa2]: 0,
     };
 
     transacoesMes.forEach((t) => {
-      if (t.tipo === 'receita') receitas += t.valor;
-      if (t.tipo === 'poupanca') poupado += t.valor;
-      if (t.tipo === 'resgate_poupanca') resgatado += t.valor;
+      const c = toCents(t.valor);
+      if (t.tipo === 'receita') receitasCents += c;
+      if (t.tipo === 'poupanca') poupadoCents += c;
+      if (t.tipo === 'resgate_poupanca') resgatadoCents += c;
       if (t.tipo === 'despesa') {
-        despesas += t.valor;
-        porCategoria[t.categoria] = (porCategoria[t.categoria] || 0) + t.valor;
-        porMetodo[t.metodoPagamento] = (porMetodo[t.metodoPagamento] || 0) + t.valor;
-        if (porPessoa[t.responsavel] !== undefined) {
-          porPessoa[t.responsavel] += t.valor;
+        despesasCents += c;
+        porCategoriaCents[t.categoria] = (porCategoriaCents[t.categoria] || 0) + c;
+        porMetodoCents[t.metodoPagamento] = (porMetodoCents[t.metodoPagamento] || 0) + c;
+        if (porPessoaCents[t.responsavel] !== undefined) {
+          porPessoaCents[t.responsavel] += c;
         }
       }
     });
 
-    const saldoLivre = receitas + resgatado - despesas - poupado;
-    return { receitas, despesas, poupado, resgatado, saldoLivre, porCategoria, porMetodo, porPessoa };
+    const mapToReais = (m: Record<string, number>): Record<string, number> =>
+      Object.fromEntries(Object.entries(m).map(([k, v]) => [k, toReais(v)]));
+
+    return {
+      receitas: toReais(receitasCents),
+      despesas: toReais(despesasCents),
+      poupado: toReais(poupadoCents),
+      resgatado: toReais(resgatadoCents),
+      saldoLivre: toReais(receitasCents + resgatadoCents - despesasCents - poupadoCents),
+      porCategoria: mapToReais(porCategoriaCents),
+      porMetodo: mapToReais(porMetodoCents),
+      porPessoa: mapToReais(porPessoaCents),
+    };
   };
 
   const handleExportarExcel = () => {

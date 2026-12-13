@@ -37,7 +37,7 @@ import {
   calcularCicloFechadoAnterior,
   conferirFaturaCiclo,
 } from '../lib/creditPurchases';
-import { toReais } from '../lib/money';
+import { sumCents, toCents, toReais } from '../lib/money';
 import { parseBRLToCents } from '../lib/statements/shared/money';
 import { detectPaidAsExpenseForCycle } from '../lib/statements/cardReconciliation';
 import { avaliarStatusOrcamento, obterLimiteParaVisao } from '../lib/budgets';
@@ -70,7 +70,10 @@ interface AbaAnaliseProps {
   onDefinirCartaoFavorito: (id: string) => Promise<void>;
   onSalvarTotalFatura: (total: FaturaCartaoTotal) => Promise<void>;
   onExcluirTotalFatura: (cartaoId: string, cicloFim: string) => Promise<void>;
-  onConverterPagamentoFatura: (transacaoId: string) => Promise<void>;
+  onConverterPagamentoFatura: (
+    transacaoId: string,
+    meta?: { cartaoId?: string; cicloFatura?: string }
+  ) => Promise<void>;
 }
 
 export function AbaAnalise({
@@ -100,23 +103,25 @@ export function AbaAnalise({
 
   const totalDespesasMes = useMemo(
     () =>
-      transacoesDoMes
-        .filter((t) => t.tipo === 'despesa')
-        .reduce((acc, t) => acc + t.valor, 0),
+      toReais(
+        sumCents(
+          transacoesDoMes.filter((t) => t.tipo === 'despesa').map((t) => toCents(t.valor))
+        )
+      ),
     [transacoesDoMes]
   );
 
   const gastosPorCategoria = useMemo(() => {
-    const mapa: Record<string, number> = {};
+    const mapaCents: Record<string, number> = {};
     transacoesDoMes
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
-        mapa[t.categoria] = (mapa[t.categoria] || 0) + t.valor;
+        mapaCents[t.categoria] = (mapaCents[t.categoria] || 0) + toCents(t.valor);
       });
-    return Object.entries(mapa)
-      .map(([categoria, total], idx) => ({
+    return Object.entries(mapaCents)
+      .map(([categoria, totalCents], idx) => ({
         categoria,
-        total: Number(total.toFixed(2)),
+        total: toReais(totalCents),
         cor: CORES_CATEGORIA[categoria] || CORES_GRAFICO[idx % CORES_GRAFICO.length],
       }))
       .sort((a, b) => b.total - a.total);
@@ -143,47 +148,53 @@ export function AbaAnalise({
           t.data.startsWith(anoMes) &&
           (filtroPessoaGlobal === 'Todos' || t.responsavel === filtroPessoaGlobal)
       );
-      let Entradas = 0;
-      let Gastos = 0;
-      let Guardado = 0;
+      let entradasCents = 0;
+      let gastosCents = 0;
+      let guardadoCents = 0;
       doMes.forEach((t) => {
-        if (t.tipo === 'receita') Entradas += t.valor;
-        if (t.tipo === 'despesa') Gastos += t.valor;
-        if (t.tipo === 'poupanca') Guardado += t.valor;
+        const c = toCents(t.valor);
+        if (t.tipo === 'receita') entradasCents += c;
+        if (t.tipo === 'despesa') gastosCents += c;
+        if (t.tipo === 'poupanca') guardadoCents += c;
       });
       return {
         mes: label,
-        Entradas: Number(Entradas.toFixed(2)),
-        Gastos: Number(Gastos.toFixed(2)),
-        Guardado: Number(Guardado.toFixed(2)),
+        Entradas: toReais(entradasCents),
+        Gastos: toReais(gastosCents),
+        Guardado: toReais(guardadoCents),
       };
     });
   }, [todasTransacoes, mesSelecionado, filtroPessoaGlobal, janelaMeses]);
 
   const economiaPeriodo = useMemo(() => {
-    const inc = evolucaoMeses.reduce((a, e) => a + e.Entradas, 0);
-    const exp = evolucaoMeses.reduce((a, e) => a + e.Gastos, 0);
-    const saldo = inc - exp;
-    const taxa = inc > 0 ? Math.round((saldo / inc) * 100) : 0;
-    return { inc, exp, saldo, taxa };
+    const incCents = sumCents(evolucaoMeses.map((e) => toCents(e.Entradas)));
+    const expCents = sumCents(evolucaoMeses.map((e) => toCents(e.Gastos)));
+    const saldoCents = incCents - expCents;
+    const taxa = incCents > 0 ? Math.round((saldoCents / incCents) * 100) : 0;
+    return {
+      inc: toReais(incCents),
+      exp: toReais(expCents),
+      saldo: toReais(saldoCents),
+      taxa,
+    };
   }, [evolucaoMeses]);
 
   const gastosPorDia = useMemo(() => {
     const [ano, mes] = mesSelecionado.split('-').map(Number);
     const ultimoDia = new Date(ano, mes, 0).getDate();
-    const mapa: Record<string, number> = {};
-    for (let d = 1; d <= ultimoDia; d++) mapa[String(d).padStart(2, '0')] = 0;
+    const mapaCents: Record<string, number> = {};
+    for (let d = 1; d <= ultimoDia; d++) mapaCents[String(d).padStart(2, '0')] = 0;
 
     transacoesDoMes
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
         const dia = t.data.slice(8, 10);
-        if (mapa[dia] !== undefined) mapa[dia] += t.valor;
+        if (mapaCents[dia] !== undefined) mapaCents[dia] += toCents(t.valor);
       });
 
-    return Object.entries(mapa).map(([dia, Valor]) => ({
+    return Object.entries(mapaCents).map(([dia, valorCents]) => ({
       dia: `${dia}/${String(mes).padStart(2, '0')}`,
-      Valor: Number(Valor.toFixed(2)),
+      Valor: toReais(valorCents),
     }));
   }, [transacoesDoMes, mesSelecionado]);
 
@@ -191,34 +202,43 @@ export function AbaAnalise({
     () =>
       transacoesDoMes
         .filter((t) => t.tipo === 'despesa')
-        .sort((a, b) => b.valor - a.valor)
+        .sort((a, b) => toCents(b.valor) - toCents(a.valor))
         .slice(0, 5),
     [transacoesDoMes]
   );
 
   const contaVsCartao = useMemo(() => {
-    let cartao = 0;
-    let conta = 0;
+    let cartaoCents = 0;
+    let contaCents = 0;
     transacoesDoMes
       .filter((t) => t.tipo === 'despesa')
       .forEach((t) => {
-        if (t.metodoPagamento === 'Cartão de Crédito') cartao += t.valor;
-        else conta += t.valor;
+        const c = toCents(t.valor);
+        if (t.metodoPagamento === 'Cartão de Crédito') cartaoCents += c;
+        else contaCents += c;
       });
-    return { conta, cartao, total: conta + cartao };
+    return {
+      conta: toReais(contaCents),
+      cartao: toReais(cartaoCents),
+      total: toReais(contaCents + cartaoCents),
+    };
   }, [transacoesDoMes]);
 
   const resumoPorPessoa = useMemo(() => {
     const despesasMes = todasTransacoes.filter(
       (t) => t.data.startsWith(mesSelecionado) && t.tipo === 'despesa'
     );
-    const p1 = despesasMes
-      .filter((t) => t.responsavel === pessoa1)
-      .reduce((a, t) => a + t.valor, 0);
-    const p2 = despesasMes
-      .filter((t) => t.responsavel === pessoa2)
-      .reduce((a, t) => a + t.valor, 0);
-    return { p1, p2, total: p1 + p2 };
+    const p1Cents = sumCents(
+      despesasMes.filter((t) => t.responsavel === pessoa1).map((t) => toCents(t.valor))
+    );
+    const p2Cents = sumCents(
+      despesasMes.filter((t) => t.responsavel === pessoa2).map((t) => toCents(t.valor))
+    );
+    return {
+      p1: toReais(p1Cents),
+      p2: toReais(p2Cents),
+      total: toReais(p1Cents + p2Cents),
+    };
   }, [todasTransacoes, mesSelecionado, pessoa1, pessoa2]);
 
   const previsaoFuturo = useMemo(() => {
@@ -241,7 +261,7 @@ export function AbaAnalise({
       proximosMeses.push({
         anoMes,
         label: `${MESES_CURTOS[d.getMonth()]}/${String(y).slice(2)}`,
-        total: Number(itens.reduce((a, t) => a + t.valor, 0).toFixed(2)),
+        total: toReais(sumCents(itens.map((t) => toCents(t.valor)))),
         qtd: itens.length,
       });
     }
@@ -249,7 +269,7 @@ export function AbaAnalise({
     const parcelasAtivas = transacoesDoMes.filter(
       (t) => t.tipo === 'despesa' && Boolean(t.parcelaInfo)
     );
-    const totalComprometido = proximosMeses.reduce((a, m) => a + m.total, 0);
+    const totalComprometido = toReais(sumCents(proximosMeses.map((m) => toCents(m.total))));
 
     return { proximosMeses, parcelasAtivas, totalComprometido };
   }, [todasTransacoes, transacoesDoMes, mesSelecionado, filtroPessoaGlobal]);
@@ -257,7 +277,7 @@ export function AbaAnalise({
   const mediaDiaria = useMemo(() => {
     const [ano, mes] = mesSelecionado.split('-').map(Number);
     const dias = new Date(ano, mes, 0).getDate();
-    return totalDespesasMes / dias;
+    return toReais(Math.round(toCents(totalDespesasMes) / dias));
   }, [totalDespesasMes, mesSelecionado]);
 
   return (
@@ -904,7 +924,8 @@ export function AbaAnalise({
                             type="button"
                             onClick={() =>
                               onConverterPagamentoFatura(
-                                alertaPagamentoDespesa.transacaoPagamento.id
+                                alertaPagamentoDespesa.transacaoPagamento.id,
+                                { cartaoId: c.id, cicloFatura: cicloFechado.fimISO }
                               )
                             }
                             className="pressable px-3 py-1.5 rounded-full bg-ink text-[11px] font-semibold cursor-pointer"

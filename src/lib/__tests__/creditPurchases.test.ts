@@ -3,6 +3,7 @@ import {
   type CreditCard,
   extrairCartaoDaTransacao,
   extrairGrupoCompraDaTransacao,
+  obterGrupoCompraId,
   obterTagsVisiveis,
 } from '../../types';
 import {
@@ -70,6 +71,7 @@ describe('gerarLancamentosCompraCredito — 1x, 3x, 10x e centavos exatos', () =
         parcelas: 3,
         dataCompra: '2026-11-15',
         cartaoNome: 'Itaú Click',
+        cartaoId: 'card-itau-1',
         responsavel: 'Juan',
         categoria: 'Compras',
       },
@@ -82,11 +84,17 @@ describe('gerarLancamentosCompraCredito — 1x, 3x, 10x e centavos exatos', () =
     expect(res.valor.map((t) => t.valor)).toEqual([33.34, 33.33, 33.33]);
     expect(sumCents(res.valor.map((t) => toCents(t.valor)))).toBe(10000);
     expect(res.valor.map((t) => t.parcelaInfo)).toEqual(['1/3', '2/3', '3/3']);
+    expect(res.valor.map((t) => t.parcelaNumero)).toEqual([1, 2, 3]);
+    expect(res.valor.map((t) => t.parcelaTotal)).toEqual([3, 3, 3]);
     expect(res.valor.map((t) => t.data)).toEqual(['2026-11-15', '2026-12-15', '2027-01-15']);
 
-    // Todas compartilham #compra:grp1 e essa tag fica oculta em obterTagsVisiveis
+    // Adendo Fase 5: usa coluna `grupoCompraId` em vez da tag `#compra:<id>`, gravando `cartaoId`
     for (const t of res.valor) {
-      expect(extrairGrupoCompraDaTransacao(t.tags)).toBe('grp1');
+      expect(t.grupoCompraId).toBe('grp1');
+      expect(obterGrupoCompraId(t)).toBe('grp1');
+      expect(extrairGrupoCompraDaTransacao(t.tags)).toBeNull();
+      expect(t.cartaoId).toBe('card-itau-1');
+      expect(t.origem).toBe('manual');
       expect(extrairCartaoDaTransacao(t.tags)).toBe('Itaú Click');
       expect(obterTagsVisiveis(t.tags)).toEqual([]);
     }
@@ -216,7 +224,8 @@ describe('editar e excluir por escopo ("esta parcela" vs "seguintes" vs "todas")
     expect(editUnica).toHaveLength(1);
     expect(editUnica[0].data).toBe('2026-11-12');
     expect(editUnica[0].local).toBe('Cadeira Escritório');
-    expect(extrairGrupoCompraDaTransacao(editUnica[0].tags)).toBe('grp-cad');
+    expect(editUnica[0].grupoCompraId).toBe('grp-cad');
+    expect(obterGrupoCompraId(editUnica[0])).toBe('grp-cad');
 
     const editTodas = montarTransacoesEditadasPorEscopo(parcelas, segunda, 'todas', {
       local: 'Cadeira Ergonômica',

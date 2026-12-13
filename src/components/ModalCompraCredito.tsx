@@ -192,6 +192,7 @@ export function ModalCompraCredito({
         parcelas: parcelasFinal,
         dataCompra,
         cartaoNome: cartaoSelecionado?.nome ?? '',
+        cartaoId: cartaoSelecionado?.id,
         responsavel,
         categoria,
       },

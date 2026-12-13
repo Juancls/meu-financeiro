@@ -25,6 +25,11 @@ export function sumCents(values: readonly number[]): number {
   return total === 0 ? 0 : total;
 }
 
+/** Soma uma lista de valores em reais convertendo para centavos inteiros antes de somar. */
+export function sumReais(values: readonly number[]): number {
+  return toReais(sumCents(values.map(toCents)));
+}
+
 /**
  * Divide `totalCents` em `parts` parcelas inteiras sem perder nem criar centavos.
  * As primeiras `resto` parcelas recebem `base + 1`, garantindo soma exata === `totalCents`.

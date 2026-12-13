@@ -19,6 +19,7 @@ import {
   obterDataHojeLocal,
 } from '../types';
 import { SoftCard, Pill, EmptyState } from '../components/ui/Primitives';
+import { sumReais } from '../lib/money';
 
 interface AbaObservacoesProps {
   mesSelecionado: string;
@@ -57,7 +58,7 @@ export function AbaObservacoes({
 
   const obsDoMes = observacoes.filter((o) => o.mes === mesSelecionado);
   const pendentes = obsDoMes.filter((o) => !o.resolvido);
-  const valorPendente = pendentes.reduce((acc, o) => acc + (o.valor || 0), 0);
+  const valorPendente = sumReais(pendentes.map((o) => o.valor || 0));
 
   const abrirModalNova = () => {
     setObsEditando(null);

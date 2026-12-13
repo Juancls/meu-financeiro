@@ -21,7 +21,7 @@ import {
   obterMesAtualLocal,
   sugerirCategoriaPorDescricao,
   extrairCartaoDaTransacao,
-  extrairGrupoCompraDaTransacao,
+  obterGrupoCompraId,
   obterTagsVisiveis,
   formatarMoeda,
 } from '../types';
@@ -200,7 +200,7 @@ export function ModalTransacao({
 
     if (
       transacaoEditando &&
-      extrairGrupoCompraDaTransacao(transacaoEditando.tags) &&
+      obterGrupoCompraId(transacaoEditando) &&
       escopoEdicao !== 'unica' &&
       onEditarPorEscopo
     ) {
@@ -239,7 +239,7 @@ export function ModalTransacao({
   };
 
   const irmasGrupo =
-    transacaoEditando && extrairGrupoCompraDaTransacao(transacaoEditando.tags)
+    transacaoEditando && obterGrupoCompraId(transacaoEditando)
       ? obterParcelasDoGrupo(todasTransacoes, transacaoEditando)
       : [];
   const temGrupoParcelado = irmasGrupo.length > 1;

@@ -21,10 +21,16 @@ import {
   obterMesAtualLocal,
   sugerirCategoriaPorDescricao,
   extrairCartaoDaTransacao,
+  extrairGrupoCompraDaTransacao,
   obterTagsVisiveis,
   formatarMoeda,
 } from '../types';
 import type { SalvarTransacaoInput } from '../hooks/useFinanceStore';
+import {
+  type EdicaoParcelaPatch,
+  type EscopoParcela,
+  obterParcelasDoGrupo,
+} from '../lib/creditPurchases';
 import { CategoryIcon, SegmentedPill } from './ui/Primitives';
 
 interface ModalTransacaoProps {
@@ -33,6 +39,7 @@ interface ModalTransacaoProps {
   pessoa1: string;
   pessoa2: string;
   cartoes: CreditCard[];
+  todasTransacoes?: Transaction[];
   salvando: boolean;
   transacaoEditando: Transaction | null;
   tipoInicial?: TransactionType;
@@ -40,6 +47,11 @@ interface ModalTransacaoProps {
   responsavelPadrao?: string;
   onAbrirCartoes?: () => void;
   onSalvar: (dados: SalvarTransacaoInput) => Promise<void>;
+  onEditarPorEscopo?: (
+    alvo: Transaction,
+    escopo: EscopoParcela,
+    patch: EdicaoParcelaPatch
+  ) => Promise<void>;
 }
 
 export function ModalTransacao({
@@ -48,6 +60,7 @@ export function ModalTransacao({
   pessoa1,
   pessoa2,
   cartoes,
+  todasTransacoes = [],
   salvando,
   transacaoEditando,
   tipoInicial = 'despesa',
@@ -55,6 +68,7 @@ export function ModalTransacao({
   responsavelPadrao,
   onAbrirCartoes,
   onSalvar,
+  onEditarPorEscopo,
 }: ModalTransacaoProps) {
   const [tipo, setTipo] = useState<TransactionType>('despesa');
   const [responsavel, setResponsavel] = useState<string>(pessoa1);
@@ -68,6 +82,7 @@ export function ModalTransacao({
   const [modoParcela, setModoParcela] = useState<'avista' | 'parcelado' | 'recorrente'>('avista');
   const [parcelas, setParcelas] = useState(2);
   const [valorEhTotal, setValorEhTotal] = useState(true);
+  const [escopoEdicao, setEscopoEdicao] = useState<EscopoParcela>('unica');
   const [mostrarTags, setMostrarTags] = useState(false);
   const [tags, setTags] = useState('');
   const [salvoOk, setSalvoOk] = useState(false);
@@ -94,6 +109,7 @@ export function ModalTransacao({
       setModoParcela('avista');
       setParcelas(2);
       setValorEhTotal(true);
+      setEscopoEdicao('unica');
       const visiveis = obterTagsVisiveis(transacaoEditando.tags);
       setTags(visiveis.map((t) => t.replace(/^#/, '')).join(', '));
       setMostrarTags(visiveis.length > 0);
@@ -182,21 +198,38 @@ export function ModalTransacao({
       .filter(Boolean)
       .map((t) => (t.startsWith('#') ? t : `#${t}`));
 
-    await onSalvar({
-      id: transacaoEditando?.id,
-      tipo,
-      responsavel,
-      valor: valorNumerico,
-      data,
-      local: descricaoFinal,
-      categoria,
-      tags: listaTags,
-      metodoPagamento,
-      cartaoNome: metodoPagamento === 'Cartão de Crédito' ? cartaoNome || null : null,
-      modoParcela: transacaoEditando ? 'avista' : modoParcela,
-      parcelas,
-      valorEhTotal,
-    });
+    if (
+      transacaoEditando &&
+      extrairGrupoCompraDaTransacao(transacaoEditando.tags) &&
+      escopoEdicao !== 'unica' &&
+      onEditarPorEscopo
+    ) {
+      await onEditarPorEscopo(transacaoEditando, escopoEdicao, {
+        local: descricaoFinal,
+        categoria,
+        responsavel,
+        valor: valorNumerico,
+        data,
+        cartaoNome: metodoPagamento === 'Cartão de Crédito' ? cartaoNome || null : null,
+        tagsVisiveis: listaTags,
+      });
+    } else {
+      await onSalvar({
+        id: transacaoEditando?.id,
+        tipo,
+        responsavel,
+        valor: valorNumerico,
+        data,
+        local: descricaoFinal,
+        categoria,
+        tags: listaTags,
+        metodoPagamento,
+        cartaoNome: metodoPagamento === 'Cartão de Crédito' ? cartaoNome || null : null,
+        modoParcela: transacaoEditando ? 'avista' : modoParcela,
+        parcelas,
+        valorEhTotal,
+      });
+    }
 
     setSalvoOk(true);
     setTimeout(() => {
@@ -204,6 +237,12 @@ export function ModalTransacao({
       onFechar();
     }, 350);
   };
+
+  const irmasGrupo =
+    transacaoEditando && extrairGrupoCompraDaTransacao(transacaoEditando.tags)
+      ? obterParcelasDoGrupo(todasTransacoes, transacaoEditando)
+      : [];
+  const temGrupoParcelado = irmasGrupo.length > 1;
 
   const categorias = obterCategoriasPorTipo(tipo);
   const autoSugerida = !categoriaManual && Boolean(sugerirCategoriaPorDescricao(local, tipo));
@@ -482,6 +521,26 @@ export function ModalTransacao({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ESCOPO DE EDIÇÃO PARA COMPRA PARCELADA EM GRUPO */}
+          {transacaoEditando && temGrupoParcelado && (
+            <div className="bg-surface rounded-[16px] p-3 space-y-2">
+              <p className="text-[11px] font-semibold text-ink">
+                Compra parcelada ({transacaoEditando.parcelaInfo} · {irmasGrupo.length} parcelas no
+                grupo). Aplicar alterações em:
+              </p>
+              <SegmentedPill
+                compact
+                options={[
+                  { value: 'unica' as EscopoParcela, label: 'Esta parcela' },
+                  { value: 'seguintes' as EscopoParcela, label: 'Esta e seguintes' },
+                  { value: 'todas' as EscopoParcela, label: 'Todas' },
+                ]}
+                value={escopoEdicao}
+                onChange={setEscopoEdicao}
+              />
             </div>
           )}
 

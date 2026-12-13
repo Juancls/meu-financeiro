@@ -5,10 +5,11 @@ import {
   type ObservacaoMes,
   type CategoryBudget,
   type CreditCard,
+  type FaturaCartaoTotal,
   type SavingsGoal,
   type SaldoFinalBancoMes,
-  ORCAMENTOS_INICIAIS,
 } from '../types';
+import { empacotarOrcamentosEExtras, extrairOrcamentosEExtras } from './configExtras';
 
 /**
  * Identificador interno mantido para compatibilidade total com os registros
@@ -17,7 +18,6 @@ import {
 export const DB_CONTA_ID = 'casal';
 export const DB_CONFIG_ID = 1;
 const DB_FILTER_CONTA = 'conta_id.eq.casal,conta_id.is.null';
-const EXTRAS_MARKER = '__app_extras_v2__';
 
 export interface CloudAppConfig {
   metaPoupanca: number;
@@ -26,6 +26,7 @@ export interface CloudAppConfig {
   orcamentos: CategoryBudget[];
   cartoes: CreditCard[];
   metas: SavingsGoal[];
+  faturasTotais?: FaturaCartaoTotal[];
   senha?: string;
 }
 
@@ -35,63 +36,6 @@ export interface CloudSnapshot {
   observacoes: ObservacaoMes[];
   saldosFimMes: SaldoFinalBancoMes[];
   config: Partial<CloudAppConfig>;
-}
-
-interface OrcamentoExtrasEntry {
-  categoria: typeof EXTRAS_MARKER;
-  limite: number;
-  cartoes?: CreditCard[];
-  metas?: SavingsGoal[];
-}
-
-function extrairOrcamentosEExtras(raw: unknown): {
-  orcamentos: CategoryBudget[];
-  cartoes?: CreditCard[];
-  metas?: SavingsGoal[];
-} {
-  if (!Array.isArray(raw)) {
-    return { orcamentos: ORCAMENTOS_INICIAIS };
-  }
-
-  const orcamentos: CategoryBudget[] = [];
-  let cartoes: CreditCard[] | undefined;
-  let metas: SavingsGoal[] | undefined;
-
-  for (const item of raw) {
-    if (!item || typeof item !== 'object') continue;
-    const obj = item as Record<string, unknown>;
-    if (obj.categoria === EXTRAS_MARKER) {
-      if (Array.isArray(obj.cartoes)) cartoes = obj.cartoes as CreditCard[];
-      if (Array.isArray(obj.metas)) metas = obj.metas as SavingsGoal[];
-    } else if (typeof obj.categoria === 'string') {
-      orcamentos.push({
-        categoria: obj.categoria,
-        limite: Number(obj.limite) || 0,
-      });
-    }
-  }
-
-  return {
-    orcamentos: orcamentos.length > 0 ? orcamentos : ORCAMENTOS_INICIAIS,
-    cartoes,
-    metas,
-  };
-}
-
-function empacotarOrcamentosEExtras(
-  orcamentos: CategoryBudget[],
-  cartoes: CreditCard[],
-  metas: SavingsGoal[]
-): Array<CategoryBudget | OrcamentoExtrasEntry> {
-  return [
-    ...orcamentos.filter((o) => o.categoria !== EXTRAS_MARKER),
-    {
-      categoria: EXTRAS_MARKER,
-      limite: 0,
-      cartoes,
-      metas,
-    },
-  ];
 }
 
 export async function buscarSenhaNuvem(): Promise<string | null> {
@@ -206,6 +150,7 @@ export async function carregarTudoNuvem(): Promise<{
       config.orcamentos = parsed.orcamentos;
       if (parsed.cartoes) config.cartoes = parsed.cartoes;
       if (parsed.metas) config.metas = parsed.metas;
+      config.faturasTotais = parsed.faturasTotais;
     }
 
     return {
@@ -309,7 +254,12 @@ export async function salvarConfigNuvem(cfg: CloudAppConfig): Promise<void> {
     meta_poupanca: cfg.metaPoupanca,
     pessoa1: cfg.pessoa1,
     pessoa2: cfg.pessoa2,
-    orcamentos: empacotarOrcamentosEExtras(cfg.orcamentos, cfg.cartoes, cfg.metas),
+    orcamentos: empacotarOrcamentosEExtras(
+      cfg.orcamentos,
+      cfg.cartoes,
+      cfg.metas,
+      cfg.faturasTotais ?? []
+    ),
   };
   if (cfg.senha) {
     payload.senha = cfg.senha;

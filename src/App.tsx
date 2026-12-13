@@ -34,6 +34,7 @@ import { ModalTransacao } from './components/ModalTransacao';
 import { ModalConfig } from './components/ModalConfig';
 import { ModalCartoes } from './components/ModalCartoes';
 import { ModalSaldosFechamento } from './components/ModalSaldosFechamento';
+import { ModalCompraCredito } from './components/ModalCompraCredito';
 import { DB_CONTA_ID } from './lib/supabaseService';
 import { SegmentedPill } from './components/ui/Primitives';
 import { HomeView } from './views/HomeView';
@@ -57,6 +58,7 @@ export default function App() {
   const [modalConfigAberto, setModalConfigAberto] = useState(false);
   const [modalCartoesAberto, setModalCartoesAberto] = useState(false);
   const [modalSaldosAberto, setModalSaldosAberto] = useState(false);
+  const [modalCompraCreditoAberto, setModalCompraCreditoAberto] = useState(false);
 
   if (!store.autenticado) {
     return (
@@ -417,6 +419,7 @@ export default function App() {
               onRepetirContasFixas={store.repetirContasFixas}
               onEditarTransacao={abrirEditarLancamento}
               onExcluirTransacao={store.excluirTransacao}
+              onExcluirParcelasPorEscopo={store.excluirParcelasPorEscopo}
               onImportarExtrato={store.importarExtrato}
               onRemoverSaldoFimMes={store.removerSaldoFimMes}
               onIrParaExtrato={() => {
@@ -456,6 +459,8 @@ export default function App() {
               todosSaldosFimMes={store.saldosFimMes}
               onEditarTransacao={abrirEditarLancamento}
               onExcluirTransacao={store.excluirTransacao}
+              onExcluirParcelasPorEscopo={store.excluirParcelasPorEscopo}
+              onAbrirCompraCredito={() => setModalCompraCreditoAberto(true)}
               onExcluirLote={store.excluirTransacoesLote}
               onAlterarLote={store.alterarTransacoesLote}
               onImportarExtrato={store.importarExtrato}
@@ -507,8 +512,13 @@ export default function App() {
               observacoesMes={store.observacoesMes}
               saldosFimMesAtual={store.saldosFimMesAtual}
               cartoes={store.cartoes}
+              faturasTotais={store.faturasTotais}
               onAbrirCartoes={() => setModalCartoesAberto(true)}
+              onAbrirCompraCredito={() => setModalCompraCreditoAberto(true)}
               onDefinirCartaoFavorito={store.definirCartaoFavorito}
+              onSalvarTotalFatura={store.salvarTotalFatura}
+              onExcluirTotalFatura={store.excluirTotalFatura}
+              onConverterPagamentoFatura={store.converterPagamentoFaturaParaTransferencia}
             />
           )}
         </main>
@@ -591,6 +601,7 @@ export default function App() {
           pessoa1={store.pessoa1}
           pessoa2={store.pessoa2}
           cartoes={store.cartoes}
+          todasTransacoes={store.transacoes}
           salvando={store.salvando}
           transacaoEditando={transacaoEditando}
           tipoInicial={tipoInicialModal}
@@ -598,6 +609,7 @@ export default function App() {
           responsavelPadrao={store.filtroPessoaGlobal}
           onAbrirCartoes={() => setModalCartoesAberto(true)}
           onSalvar={(dados) => store.salvarTransacao(dados, transacaoEditando)}
+          onEditarPorEscopo={store.editarParcelasPorEscopo}
         />
 
         <ModalConfig
@@ -636,6 +648,19 @@ export default function App() {
           saldos={store.saldosFimMes}
           onSalvar={store.salvarSaldoFimMesManual}
           onExcluir={store.removerSaldoFimMes}
+        />
+
+        <ModalCompraCredito
+          aberto={modalCompraCreditoAberto}
+          onFechar={() => setModalCompraCreditoAberto(false)}
+          contaId={DB_CONTA_ID}
+          pessoa1={store.pessoa1}
+          pessoa2={store.pessoa2}
+          filtroPessoaGlobal={store.filtroPessoaGlobal}
+          cartoes={store.cartoes}
+          salvando={store.salvando}
+          onAbrirCartoes={() => setModalCartoesAberto(true)}
+          onSalvar={store.salvarCompraCredito}
         />
       </div>
     </div>

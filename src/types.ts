@@ -32,9 +32,20 @@ export interface CreditCard {
   id: string;
   nome: string;
   diaFechamento: number; // 1..28
+  /** Dia de vencimento da fatura (opcional, 1..31; cartões antigos sem este campo continuam válidos). */
+  diaVencimento?: number;
   limite: number;
   favorito?: boolean;
   responsavel?: string;
+}
+
+export interface FaturaCartaoTotal {
+  cartaoId: string;
+  /** Data de fechamento do ciclo (YYYY-MM-DD). */
+  cicloFim: string;
+  /** Total da fatura informado pelo usuário em centavos inteiros. */
+  totalFaturaCents: number;
+  atualizadoEm: string; // ISO
 }
 
 export interface SavingsGoal {
@@ -105,6 +116,7 @@ export const CATEGORIAS_DESPESA = [
   'Casa/Casamento',
   'Compras',
   'Saúde',
+  'Cartão (não detalhado)',
   'Outros',
 ];
 
@@ -166,6 +178,7 @@ export const CORES_CATEGORIA: Record<string, string> = {
   'Casa/Casamento': '#EC4899',
   Compras: '#6366F1',
   Saúde: '#16A34A',
+  'Cartão (não detalhado)': '#D97706',
   Outros: '#64748B',
 };
 
@@ -195,8 +208,9 @@ export const MESES_CURTOS = [
   'Dez',
 ];
 
-// --- HELPERS DE CARTÃO VIA TAGS (COMPATÍVEL COM SCHEMA SUPABASE EXISTENTE) ---
+// --- HELPERS DE CARTÃO E GRUPO DE COMPRA VIA TAGS (COMPATÍVEL COM SCHEMA SUPABASE EXISTENTE) ---
 const CARD_TAG_PREFIX = '#cartao:';
+const PURCHASE_GROUP_TAG_PREFIX = '#compra:';
 
 export const extrairCartaoDaTransacao = (tags: string[]): string | null => {
   const tag = tags.find((t) => t.toLowerCase().startsWith(CARD_TAG_PREFIX));
@@ -204,15 +218,32 @@ export const extrairCartaoDaTransacao = (tags: string[]): string | null => {
   return tag.slice(CARD_TAG_PREFIX.length).trim() || null;
 };
 
+export const extrairGrupoCompraDaTransacao = (tags: string[]): string | null => {
+  const tag = tags.find((t) => t.toLowerCase().startsWith(PURCHASE_GROUP_TAG_PREFIX));
+  if (!tag) return null;
+  return tag.slice(PURCHASE_GROUP_TAG_PREFIX.length).trim() || null;
+};
+
 export const obterTagsVisiveis = (tags: string[]): string[] =>
-  tags.filter((t) => !t.toLowerCase().startsWith(CARD_TAG_PREFIX));
+  tags.filter((t) => {
+    const lower = t.toLowerCase();
+    return !lower.startsWith(CARD_TAG_PREFIX) && !lower.startsWith(PURCHASE_GROUP_TAG_PREFIX);
+  });
 
 export const aplicarCartaoNasTags = (tags: string[], nomeCartao?: string | null): string[] => {
-  const limpas = obterTagsVisiveis(tags);
+  const semCartao = tags.filter((t) => !t.toLowerCase().startsWith(CARD_TAG_PREFIX));
   if (nomeCartao && nomeCartao.trim()) {
-    return [`${CARD_TAG_PREFIX}${nomeCartao.trim()}`, ...limpas];
+    return [`${CARD_TAG_PREFIX}${nomeCartao.trim()}`, ...semCartao];
   }
-  return limpas;
+  return semCartao;
+};
+
+export const aplicarGrupoCompraNasTags = (tags: string[], grupoId?: string | null): string[] => {
+  const semGrupo = tags.filter((t) => !t.toLowerCase().startsWith(PURCHASE_GROUP_TAG_PREFIX));
+  if (grupoId && grupoId.trim()) {
+    return [...semGrupo, `${PURCHASE_GROUP_TAG_PREFIX}${grupoId.trim()}`];
+  }
+  return semGrupo;
 };
 
 // --- CICLO DE CARTÃO DE CRÉDITO ---

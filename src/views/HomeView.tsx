@@ -17,6 +17,7 @@ import {
   type Transaction,
   type CategoryBudget,
   type CreditCard,
+  type FaturaCartaoTotal,
   type EnxovalItem,
   type SaldoFinalBancoMes,
   CORES_CATEGORIA,
@@ -30,6 +31,7 @@ import { SoftCard, AmountDisplay, ProgressBar, Pill, EmptyState } from '../compo
 import { CardTransacao } from '../components/CardTransacao';
 import { ImportadorExtratoBancario } from '../components/ImportadorExtratoBancario';
 import { somarSaldos } from '../lib/saldosFechamento';
+import { BUDGET_ALERT_RATIO, somarLimitesParaVisao } from '../lib/budgets';
 import type { EscopoParcela } from '../lib/creditPurchases';
 
 interface HomeViewProps {
@@ -55,6 +57,7 @@ interface HomeViewProps {
   };
   orcamentos: CategoryBudget[];
   cartoes: CreditCard[];
+  faturasTotais: FaturaCartaoTotal[];
   itensEnxoval: EnxovalItem[];
   qtdObsDoMes: number;
   saldosFimMesAtual: SaldoFinalBancoMes[];
@@ -66,6 +69,7 @@ interface HomeViewProps {
   onExcluirParcelasPorEscopo: (t: Transaction, escopo: EscopoParcela) => Promise<void>;
   onImportarExtrato: (novos: Transaction[], saldos: SaldoFinalBancoMes[]) => Promise<void>;
   onRemoverSaldoFimMes: (id: string) => Promise<void>;
+  onConverterPagamentoFatura: (id: string) => Promise<void>;
   onIrParaExtrato: () => void;
   onIrParaNotas: () => void;
   onIrParaPoupanca: () => void;
@@ -86,6 +90,7 @@ export function HomeView({
   dadosPoupancaGlobal,
   orcamentos,
   cartoes,
+  faturasTotais,
   itensEnxoval,
   qtdObsDoMes,
   saldosFimMesAtual,
@@ -97,6 +102,7 @@ export function HomeView({
   onExcluirParcelasPorEscopo,
   onImportarExtrato,
   onRemoverSaldoFimMes,
+  onConverterPagamentoFatura,
   onIrParaExtrato,
   onIrParaNotas,
   onIrParaPoupanca,
@@ -123,8 +129,8 @@ export function HomeView({
   }, [transacoesDoMes]);
 
   const orcamentoTotalMes = useMemo(
-    () => orcamentos.reduce((acc, o) => acc + (o.limite || 0), 0),
-    [orcamentos]
+    () => somarLimitesParaVisao(orcamentos, filtroPessoaGlobal),
+    [orcamentos, filtroPessoaGlobal]
   );
 
   const usoOrcamento = orcamentoTotalMes > 0 ? resumoMes.despesas / orcamentoTotalMes : 0;
@@ -372,17 +378,21 @@ export function HomeView({
             <div className="pt-3 border-t border-subtle space-y-1.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-muted">
-                  Teto mensal · {formatarMoeda(orcamentoTotalMes)}
+                  Teto mensal{filtroPessoaGlobal !== 'Todos' ? ` (${filtroPessoaGlobal})` : ''} ·{' '}
+                  {formatarMoeda(orcamentoTotalMes)}
                 </span>
                 <span
                   className={`font-semibold tabular-nums ${
-                    usoOrcamento >= 0.8 ? 'text-accent' : 'text-ink'
+                    usoOrcamento >= BUDGET_ALERT_RATIO ? 'text-accent' : 'text-ink'
                   }`}
                 >
                   {Math.round(usoOrcamento * 100)}% usado
                 </span>
               </div>
-              <ProgressBar ratio={usoOrcamento} tone={usoOrcamento >= 0.8 ? 'accent' : 'ink'} />
+              <ProgressBar
+                ratio={usoOrcamento}
+                tone={usoOrcamento >= BUDGET_ALERT_RATIO ? 'accent' : 'ink'}
+              />
             </div>
           )}
         </SoftCard>
@@ -531,8 +541,11 @@ export function HomeView({
               transacoesExistentes={todasTransacoes}
               saldosMesAtual={saldosFimMesAtual}
               todosSaldos={todosSaldosFimMes}
+              cartoes={cartoes}
+              faturasTotais={faturasTotais}
               onImportar={onImportarExtrato}
               onRemoverSaldoFimMes={onRemoverSaldoFimMes}
+              onConverterPagamentoFatura={onConverterPagamentoFatura}
               triggerCompacto
             />
             <button

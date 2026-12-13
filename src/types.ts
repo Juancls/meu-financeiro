@@ -80,7 +80,10 @@ export interface ObservacaoMes {
 
 export interface CategoryBudget {
   categoria: string;
+  /** Limite conjunto. Quando houver limites individuais, é SEMPRE a soma deles. */
   limite: number;
+  /** Limites individuais por pessoa (chave = mesmo identificador usado em `responsavel`). */
+  limitesPorPessoa?: Record<string, number>;
 }
 
 export interface SaldoFinalBancoMes {

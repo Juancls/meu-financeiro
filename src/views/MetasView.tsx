@@ -5,6 +5,7 @@ import {
   ArrowDownLeft,
   Check,
   Pencil,
+  Split,
   Target,
   Trash2,
   X,
@@ -17,6 +18,16 @@ import {
   type MetasSubTab,
   formatarMoeda,
 } from '../types';
+import {
+  atualizarLimiteConjunto,
+  avaliarStatusOrcamento,
+  calcularGastoCategoriaPorVisao,
+  normalizeBudget,
+  obterLimiteParaVisao,
+  somarLimitesParaVisao,
+  sugerirDivisaoMetade,
+  temDivisaoIndividual,
+} from '../lib/budgets';
 import {
   SoftCard,
   AmountDisplay,
@@ -35,6 +46,8 @@ interface MetasViewProps {
   pessoa2: string;
   filtroPessoaGlobal: string;
   transacoesDoMes: Transaction[];
+  /** Todas as transações do mês (sem filtro de pessoa), para detectar despesas de outros responsáveis. */
+  todasTransacoesDoMes?: Transaction[];
   dadosPoupancaGlobal: {
     saldoAtual: number;
     totalGuardado: number;
@@ -65,6 +78,7 @@ export function MetasView({
   pessoa2,
   filtroPessoaGlobal,
   transacoesDoMes,
+  todasTransacoesDoMes,
   dadosPoupancaGlobal,
   metaPoupanca,
   metas,
@@ -95,9 +109,27 @@ export function MetasView({
   const [metaGuardado, setMetaGuardado] = useState('');
   const [metaPrazo, setMetaPrazo] = useState('');
 
-  // Orçamentos mensais
+  // Orçamentos mensais (Fase 9: metas individuais somando a meta conjunta)
+  interface BudgetEditDraft {
+    modo: 'unico' | 'dividido';
+    limiteTotalStr: string;
+    porPessoaStr: Record<string, string>;
+  }
   const [editandoOrcamentos, setEditandoOrcamentos] = useState(false);
-  const [orcamentosTemp, setOrcamentosTemp] = useState<Record<string, string>>({});
+  const [orcamentosDraft, setOrcamentosDraft] = useState<Record<string, BudgetEditDraft>>({});
+
+  const pessoasConfiguradas = [pessoa1, pessoa2];
+  const baseTransacoesMesOrcamento = todasTransacoesDoMes ?? transacoesDoMes;
+
+  const parseValorInput = (raw: string, fallback = 0): number => {
+    const limpo = raw.trim();
+    if (!limpo) return 0;
+    const normalizado = limpo.includes(',')
+      ? limpo.replace(/\./g, '').replace(',', '.')
+      : limpo;
+    const num = Number(normalizado);
+    return Number.isFinite(num) && num >= 0 ? num : fallback;
+  };
 
   const respAporte = filtroPessoaGlobal === pessoa2 ? pessoa2 : pessoa1;
 
@@ -142,24 +174,100 @@ export function MetasView({
     return filtroMetas === 'concluidas' ? concluida : !concluida;
   });
 
-  const abrirEdicaoOrcamentos = () => {
-    const mapa: Record<string, string> = {};
+  const abrirEdicaoOrcamentos = (categoriaParaDividir?: string) => {
+    const mapa: Record<string, BudgetEditDraft> = {};
     orcamentos.forEach((o) => {
-      mapa[o.categoria] = String(o.limite);
+      const norm = normalizeBudget(o);
+      if (temDivisaoIndividual(norm) && norm.limitesPorPessoa) {
+        const porPessoaStr: Record<string, string> = {};
+        for (const p of pessoasConfiguradas) {
+          porPessoaStr[p] = String(norm.limitesPorPessoa[p] ?? 0);
+        }
+        for (const [k, v] of Object.entries(norm.limitesPorPessoa)) {
+          if (!(k in porPessoaStr)) {
+            porPessoaStr[k] = String(v);
+          }
+        }
+        mapa[norm.categoria] = {
+          modo: 'dividido',
+          limiteTotalStr: String(norm.limite),
+          porPessoaStr,
+        };
+      } else if (categoriaParaDividir && norm.categoria === categoriaParaDividir) {
+        const sugerido = sugerirDivisaoMetade(norm.limite, pessoasConfiguradas);
+        const porPessoaStr: Record<string, string> = {};
+        for (const p of pessoasConfiguradas) {
+          porPessoaStr[p] = String(sugerido[p] ?? 0);
+        }
+        mapa[norm.categoria] = {
+          modo: 'dividido',
+          limiteTotalStr: String(norm.limite),
+          porPessoaStr,
+        };
+      } else {
+        mapa[norm.categoria] = {
+          modo: 'unico',
+          limiteTotalStr: String(norm.limite),
+          porPessoaStr: {},
+        };
+      }
     });
-    setOrcamentosTemp(mapa);
+    setOrcamentosDraft(mapa);
     setEditandoOrcamentos(true);
   };
 
-  const handleSalvarOrcamentos = async () => {
-    const novos = orcamentos.map((o) => {
-      const digitado = orcamentosTemp[o.categoria] ?? String(o.limite);
-      const num = parseFloat(digitado.replace(',', '.'));
+  const ativarDivisaoNoRascunho = (categoria: string, limiteFallback: number) => {
+    setOrcamentosDraft((prev) => {
+      const atual = prev[categoria];
+      const totalAtual = atual
+        ? parseValorInput(atual.limiteTotalStr, limiteFallback)
+        : limiteFallback;
+      const sugerido = sugerirDivisaoMetade(totalAtual, pessoasConfiguradas);
+      const porPessoaStr: Record<string, string> = {};
+      for (const p of pessoasConfiguradas) {
+        porPessoaStr[p] = String(sugerido[p] ?? 0);
+      }
       return {
-        categoria: o.categoria,
-        limite: !Number.isNaN(num) && num >= 0 ? num : o.limite,
+        ...prev,
+        [categoria]: {
+          modo: 'dividido',
+          limiteTotalStr: String(totalAtual),
+          porPessoaStr,
+        },
       };
     });
+  };
+
+  const removerDivisaoNoRascunho = (categoria: string, totalAtual: number) => {
+    setOrcamentosDraft((prev) => ({
+      ...prev,
+      [categoria]: {
+        modo: 'unico',
+        limiteTotalStr: String(totalAtual),
+        porPessoaStr: {},
+      },
+    }));
+  };
+
+  const montarOrcamentoDoRascunho = (orc: CategoryBudget): CategoryBudget => {
+    const draft = orcamentosDraft[orc.categoria];
+    if (!draft) return normalizeBudget(orc);
+    if (draft.modo === 'unico') {
+      return atualizarLimiteConjunto(orc, parseValorInput(draft.limiteTotalStr, orc.limite));
+    }
+    const limitesPorPessoa: Record<string, number> = {};
+    for (const [pessoa, raw] of Object.entries(draft.porPessoaStr)) {
+      limitesPorPessoa[pessoa] = parseValorInput(raw, orc.limitesPorPessoa?.[pessoa] ?? 0);
+    }
+    return normalizeBudget({
+      categoria: orc.categoria,
+      limite: 0,
+      limitesPorPessoa,
+    });
+  };
+
+  const handleSalvarOrcamentos = async () => {
+    const novos = orcamentos.map((o) => montarOrcamentoDoRascunho(o));
     await onSalvarOrcamentos(novos);
     setEditandoOrcamentos(false);
   };
@@ -421,93 +529,341 @@ export function MetasView({
       )}
 
       {/* ==================== 3. TETO MENSAL (ORÇAMENTOS) ==================== */}
-      {subTab === 'orcamentos' && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base md:text-lg font-bold text-ink">
-                Teto de gastos por categoria
-              </h2>
-              <p className="text-xs text-muted">
-                Defina o limite mensal por categoria — categorias acima de 80% acendem alerta
-              </p>
+      {subTab === 'orcamentos' && (() => {
+        const isVisaoTodos = filtroPessoaGlobal === 'Todos';
+        const totalLimiteVisao = somarLimitesParaVisao(orcamentos, filtroPessoaGlobal);
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base md:text-lg font-bold text-ink">
+                  Teto de gastos por categoria
+                  {!isVisaoTodos && (
+                    <span className="text-muted font-semibold"> · {filtroPessoaGlobal}</span>
+                  )}
+                </h2>
+                <p className="text-xs text-muted">
+                  {isVisaoTodos
+                    ? `Visão conjunta (${pessoa1} + ${pessoa2}) · Total configurado: ${formatarMoeda(totalLimiteVisao)} · Alerta a partir de 80%`
+                    : `Visão individual de ${filtroPessoaGlobal} · Limite somado: ${formatarMoeda(totalLimiteVisao)} · Editar aqui atualiza o teto conjunto`}
+                </p>
+              </div>
+
+              {!editandoOrcamentos ? (
+                <button
+                  type="button"
+                  onClick={() => abrirEdicaoOrcamentos()}
+                  className="pressable inline-flex items-center gap-1.5 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
+                >
+                  <Pencil size={13} /> Editar limites
+                </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditandoOrcamentos(false)}
+                    className="text-xs font-semibold text-muted hover:text-ink px-3 py-2 cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSalvarOrcamentos}
+                    className="pressable inline-flex items-center gap-1 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
+                  >
+                    <Check size={14} /> Salvar
+                  </button>
+                </div>
+              )}
             </div>
 
-            {!editandoOrcamentos ? (
-              <button
-                type="button"
-                onClick={abrirEdicaoOrcamentos}
-                className="pressable inline-flex items-center gap-1.5 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
-              >
-                <Pencil size={13} /> Editar limites
-              </button>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditandoOrcamentos(false)}
-                  className="text-xs font-semibold text-muted hover:text-ink px-3 py-2 cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSalvarOrcamentos}
-                  className="pressable inline-flex items-center gap-1 bg-ink px-4 py-2 rounded-full text-xs font-semibold cursor-pointer"
-                >
-                  <Check size={14} /> Salvar
-                </button>
-              </div>
-            )}
-          </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {orcamentos.map((orcRaw) => {
+                const orc = normalizeBudget(orcRaw);
+                const comDivisao = temDivisaoIndividual(orc);
+                const limiteVisao = obterLimiteParaVisao(orc, filtroPessoaGlobal);
+                const { gastoVisao, gastoOutrosResponsaveis } = calcularGastoCategoriaPorVisao(
+                  baseTransacoesMesOrcamento,
+                  orc.categoria,
+                  filtroPessoaGlobal,
+                  pessoasConfiguradas
+                );
+                const status = avaliarStatusOrcamento(gastoVisao, limiteVisao);
+                const draft = orcamentosDraft[orc.categoria];
+                const orcPrevia = editandoOrcamentos ? montarOrcamentoDoRascunho(orc) : orc;
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {orcamentos.map((orc) => {
-              const gasto = transacoesDoMes
-                .filter((t) => t.tipo === 'despesa' && t.categoria === orc.categoria)
-                .reduce((acc, t) => acc + t.valor, 0);
-              const ratio = orc.limite > 0 ? gasto / orc.limite : 0;
-              const pct = Math.round(ratio * 100);
-              const alerta = orc.limite > 0 && ratio >= 0.8;
-
-              return (
-                <SoftCard key={orc.categoria} className="space-y-2.5 !p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-ink">{orc.categoria}</span>
-                    {!editandoOrcamentos ? (
-                      <Pill tone={alerta ? 'accent' : 'neutral'}>{pct}%</Pill>
-                    ) : (
-                      <div className="flex items-center gap-1">
-                        <span className="text-xs text-muted">R$</span>
-                        <input
-                          type="number"
-                          value={orcamentosTemp[orc.categoria] ?? orc.limite}
-                          onChange={(e) =>
-                            setOrcamentosTemp((prev) => ({
-                              ...prev,
-                              [orc.categoria]: e.target.value,
-                            }))
-                          }
-                          className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
-                        />
+                return (
+                  <SoftCard key={orc.categoria} className="space-y-2.5 !p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-sm font-bold text-ink block truncate">
+                          {orc.categoria}
+                        </span>
+                        {!editandoOrcamentos && !comDivisao && (
+                          <span className="text-[10.5px] text-muted">
+                            Sem divisão individual
+                          </span>
+                        )}
                       </div>
+
+                      {!editandoOrcamentos ? (
+                        limiteVisao !== null ? (
+                          <Pill tone={status.emAlerta ? 'accent' : 'neutral'}>{status.pct}%</Pill>
+                        ) : (
+                          <Pill tone="neutral">—</Pill>
+                        )
+                      ) : null}
+                    </div>
+
+                    {/* MODO EDIÇÃO */}
+                    {editandoOrcamentos && draft ? (
+                      <div className="space-y-2.5 pt-1">
+                        {draft.modo === 'dividido' ? (
+                          <>
+                            {isVisaoTodos ? (
+                              <div className="space-y-2">
+                                {pessoasConfiguradas.map((pessoa) => (
+                                  <div
+                                    key={pessoa}
+                                    className="flex items-center justify-between gap-2"
+                                  >
+                                    <label className="text-xs font-semibold text-ink truncate">
+                                      {pessoa}
+                                    </label>
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-xs text-muted">R$</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={draft.porPessoaStr[pessoa] ?? '0'}
+                                        onChange={(e) =>
+                                          setOrcamentosDraft((prev) => ({
+                                            ...prev,
+                                            [orc.categoria]: {
+                                              ...draft,
+                                              porPessoaStr: {
+                                                ...draft.porPessoaStr,
+                                                [pessoa]: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                        className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
+                                      />
+                                    </div>
+                                  </div>
+                                ))}
+
+                                <div className="flex items-center justify-between pt-1.5 border-t border-subtle text-xs">
+                                  <span className="text-muted font-medium">Total (soma)</span>
+                                  <strong className="text-ink tabular-nums">
+                                    {formatarMoeda(orcPrevia.limite)}
+                                  </strong>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-2">
+                                {/* Na visão individual: edita a pessoa filtrada (ou ambos se acabou de dividir uma categoria sem divisão) */}
+                                {!comDivisao ? (
+                                  pessoasConfiguradas.map((pessoa) => (
+                                    <div
+                                      key={pessoa}
+                                      className="flex items-center justify-between gap-2"
+                                    >
+                                      <label className="text-xs font-semibold text-ink truncate">
+                                        {pessoa}
+                                      </label>
+                                      <div className="flex items-center gap-1">
+                                        <span className="text-xs text-muted">R$</span>
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          value={draft.porPessoaStr[pessoa] ?? '0'}
+                                          onChange={(e) =>
+                                            setOrcamentosDraft((prev) => ({
+                                              ...prev,
+                                              [orc.categoria]: {
+                                                ...draft,
+                                                porPessoaStr: {
+                                                  ...draft.porPessoaStr,
+                                                  [pessoa]: e.target.value,
+                                                },
+                                              },
+                                            }))
+                                          }
+                                          className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
+                                        />
+                                      </div>
+                                    </div>
+                                  ))
+                                ) : (
+                                  <div className="flex items-center justify-between gap-2">
+                                    <label className="text-xs font-semibold text-ink truncate">
+                                      Limite de {filtroPessoaGlobal}
+                                    </label>
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-xs text-muted">R$</span>
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        step="0.01"
+                                        value={draft.porPessoaStr[filtroPessoaGlobal] ?? '0'}
+                                        onChange={(e) =>
+                                          setOrcamentosDraft((prev) => ({
+                                            ...prev,
+                                            [orc.categoria]: {
+                                              ...draft,
+                                              porPessoaStr: {
+                                                ...draft.porPessoaStr,
+                                                [filtroPessoaGlobal]: e.target.value,
+                                              },
+                                            },
+                                          }))
+                                        }
+                                        className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
+                                      />
+                                    </div>
+                                  </div>
+                                )}
+
+                                <div className="flex items-center justify-between pt-1.5 border-t border-subtle text-[11px] text-muted tabular-nums">
+                                  <span>Total conjunto (soma)</span>
+                                  <strong className="text-ink">
+                                    {formatarMoeda(orcPrevia.limite)}
+                                  </strong>
+                                </div>
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                removerDivisaoNoRascunho(orc.categoria, orcPrevia.limite)
+                              }
+                              className="text-[11px] text-muted hover:text-ink underline cursor-pointer"
+                            >
+                              Usar apenas limite conjunto
+                            </button>
+                          </>
+                        ) : (
+                          <div className="space-y-2">
+                            {isVisaoTodos ? (
+                              <div className="flex items-center justify-between gap-2">
+                                <label className="text-xs font-semibold text-muted">
+                                  Limite conjunto
+                                </label>
+                                <div className="flex items-center gap-1">
+                                  <span className="text-xs text-muted">R$</span>
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="0.01"
+                                    value={draft.limiteTotalStr}
+                                    onChange={(e) =>
+                                      setOrcamentosDraft((prev) => ({
+                                        ...prev,
+                                        [orc.categoria]: {
+                                          ...draft,
+                                          limiteTotalStr: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="field-input w-24 px-2 py-1 text-xs font-bold text-right tabular-nums"
+                                  />
+                                </div>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-muted">
+                                Categoria sem divisão individual (total conjunto:{' '}
+                                <strong className="text-ink tabular-nums">
+                                  {formatarMoeda(orc.limite)}
+                                </strong>
+                                ).
+                              </p>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => ativarDivisaoNoRascunho(orc.categoria, orc.limite)}
+                              className="w-full pressable inline-flex items-center justify-center gap-1.5 bg-surface border border-subtle hover:border-ink/30 text-ink px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Split size={12} /> Dividir entre os dois
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      /* MODO VISUALIZAÇÃO */
+                      <>
+                        {limiteVisao !== null ? (
+                          <>
+                            <ProgressBar
+                              ratio={status.ratio}
+                              tone={status.emAlerta ? 'accent' : 'ink'}
+                            />
+                            <div className="flex justify-between text-xs text-muted tabular-nums">
+                              <span
+                                className={
+                                  status.emAlerta
+                                    ? 'text-accent font-semibold'
+                                    : 'text-ink font-semibold'
+                                }
+                              >
+                                {formatarMoeda(gastoVisao)}
+                              </span>
+                              <span>de {formatarMoeda(limiteVisao)}</span>
+                            </div>
+
+                            {isVisaoTodos && comDivisao && orc.limitesPorPessoa && (
+                              <div className="pt-1.5 border-t border-subtle flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted tabular-nums">
+                                {pessoasConfiguradas.map((pessoa) => (
+                                  <span key={pessoa}>
+                                    {pessoa}:{' '}
+                                    <strong className="text-ink">
+                                      {formatarMoeda(orc.limitesPorPessoa?.[pessoa] ?? 0)}
+                                    </strong>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <div className="space-y-2 pt-0.5">
+                            <div className="flex justify-between text-xs text-muted tabular-nums">
+                              <span className="text-ink font-semibold">
+                                {formatarMoeda(gastoVisao)}
+                              </span>
+                              <span>teto conjunto: {formatarMoeda(orc.limite)}</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicaoOrcamentos(orc.categoria)}
+                              className="w-full pressable inline-flex items-center justify-center gap-1.5 bg-surface border border-subtle hover:border-ink/30 text-ink px-3 py-1.5 rounded-xl text-[11px] font-semibold cursor-pointer"
+                            >
+                              <Split size={12} /> Dividir entre os dois
+                            </button>
+                          </div>
+                        )}
+
+                        {gastoOutrosResponsaveis > 0 && (
+                          <p className="text-[10.5px] text-muted leading-snug pt-1 border-t border-subtle/60">
+                            {isVisaoTodos
+                              ? `Inclui ${formatarMoeda(gastoOutrosResponsaveis)} de outro responsável (conta apenas em Todos).`
+                              : `${formatarMoeda(gastoOutrosResponsaveis)} de outro responsável contam apenas em Todos.`}
+                          </p>
+                        )}
+                      </>
                     )}
-                  </div>
-
-                  <ProgressBar ratio={ratio} tone={alerta ? 'accent' : 'ink'} />
-
-                  <div className="flex justify-between text-xs text-muted tabular-nums">
-                    <span className={alerta ? 'text-accent font-semibold' : 'text-ink font-semibold'}>
-                      {formatarMoeda(gasto)}
-                    </span>
-                    <span>de {formatarMoeda(orc.limite)}</span>
-                  </div>
-                </SoftCard>
-              );
-            })}
+                  </SoftCard>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL NOVA / EDITAR META INDIVIDUAL */}
       {modalMetaAberto && (

@@ -15,6 +15,7 @@ import {
   type SavingsGoal,
   ORCAMENTOS_INICIAIS,
 } from '../types';
+import { normalizeBudget, normalizeBudgets } from './budgets';
 import { normalizarCartao } from './creditPurchases';
 
 export const EXTRAS_MARKER = '__app_extras_v2__';
@@ -90,10 +91,19 @@ export function extrairOrcamentosEExtras(raw: unknown): ParsedConfigExtras {
       }
       faturasTotais = normalizarFaturasTotais(obj.faturasTotais);
     } else if (typeof obj.categoria === 'string') {
-      orcamentos.push({
-        categoria: obj.categoria,
-        limite: Number(obj.limite) || 0,
-      });
+      const limitesPorPessoa =
+        obj.limitesPorPessoa &&
+        typeof obj.limitesPorPessoa === 'object' &&
+        !Array.isArray(obj.limitesPorPessoa)
+          ? (obj.limitesPorPessoa as Record<string, number>)
+          : undefined;
+      orcamentos.push(
+        normalizeBudget({
+          categoria: obj.categoria,
+          limite: Number(obj.limite) || 0,
+          ...(limitesPorPessoa ? { limitesPorPessoa } : {}),
+        })
+      );
     }
   }
 
@@ -113,7 +123,7 @@ export function empacotarOrcamentosEExtras(
   faturasTotais: FaturaCartaoTotal[] = []
 ): Array<CategoryBudget | OrcamentoExtrasEntry> {
   return [
-    ...orcamentos.filter((o) => o.categoria !== EXTRAS_MARKER),
+    ...normalizeBudgets(orcamentos.filter((o) => o.categoria !== EXTRAS_MARKER)),
     {
       categoria: EXTRAS_MARKER,
       limite: 0,
